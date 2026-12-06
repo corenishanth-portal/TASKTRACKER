@@ -194,7 +194,34 @@ export function useTaskTrackStore() {
       setAuthReady(true);
       if (user && !testedConnectionRef.current) {
         testedConnectionRef.current = true;
-        void testConnection();
+        void (async () => {
+          const ok = await testConnection();
+          if (!ok || !isSupabaseConfigured) return;
+          try {
+            const remoteUsers = await fetchTeamProfiles();
+            const cleanEmail = (user.email || '').toLowerCase();
+            const isSoleSuperadmin = cleanEmail === 'corenishanth@gmail.com';
+            const matched = remoteUsers.find(
+              (u) => u.email.toLowerCase() === cleanEmail,
+            );
+            if (!isSoleSuperadmin && !matched) {
+              await signOutSupabase();
+              setApiError(
+                'Access denied: Unauthorized person. Your email is not in the "user" table.',
+              );
+              return;
+            }
+            if (remoteUsers.length > 0) {
+              setState((prev) => ({
+                ...prev,
+                users: remoteUsers,
+                activeDemoUid: matched?.uid || prev.activeDemoUid,
+              }));
+            }
+          } catch {
+            // Keep session if transient network error
+          }
+        })();
       }
     });
     return unsub;

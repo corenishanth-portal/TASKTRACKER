@@ -46,6 +46,8 @@ function TaskTrackAppContent({ store }: { store: ReturnType<typeof useTaskTrackS
   useEffect(() => {
     if (store.authReady && store.authUser) {
       setEnteredWorkspace(true);
+    } else if (store.authReady && !store.authUser) {
+      setEnteredWorkspace(false);
     }
   }, [store.authReady, store.authUser]);
   const [activeTab, setActiveTab] = useState<NavTabKey>('dashboard');

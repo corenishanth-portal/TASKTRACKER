@@ -381,6 +381,23 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
                 fetchAllActivities(),
               ]);
 
+            const cleanEmail = (get().authUser?.email || '').toLowerCase();
+            const isSoleSuperadmin = cleanEmail === 'corenishanth@gmail.com';
+            const matched = profiles.find(
+              (u) => u.email.toLowerCase() === cleanEmail,
+            );
+            if (cleanEmail && !isSoleSuperadmin && !matched) {
+              await signOutSupabase().catch(() => undefined);
+              set({
+                authUser: null,
+                enteredWorkspace: false,
+                isSyncing: false,
+                apiError:
+                  'Access denied: Unauthorized person. Your email is not in the "user" table.',
+              });
+              return;
+            }
+
             set((state) => ({
               users: profiles.length > 0 ? profiles : state.users,
               works,
