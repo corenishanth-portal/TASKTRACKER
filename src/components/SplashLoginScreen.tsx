@@ -166,6 +166,7 @@ export function SplashLoginScreen({
               initial={{ opacity: 0, y: 18 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5 }}
+              style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
             >
               <View
                 style={[

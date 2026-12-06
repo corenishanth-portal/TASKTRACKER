@@ -244,7 +244,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
           await signOutSupabase().catch(() => undefined);
           set({ authUser: null, enteredWorkspace: false });
           throw new Error(
-            'Access denied: Unauthorized person. Your email must be added in the "user" table by Superadmin or Admin.',
+            'Access denied: This account is not authorized. Please contact your Admin or Superadmin for workspace access.',
           );
         }
 
@@ -393,7 +393,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
                 enteredWorkspace: false,
                 isSyncing: false,
                 apiError:
-                  'Access denied: Unauthorized person. Your email is not in the "user" table.',
+                  'Access denied: This account is not authorized. Please contact your Admin or Superadmin for workspace access.',
               });
               return;
             }

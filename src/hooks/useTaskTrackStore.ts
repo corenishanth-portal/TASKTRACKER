@@ -207,7 +207,7 @@ export function useTaskTrackStore() {
             if (!isSoleSuperadmin && !matched) {
               await signOutSupabase();
               setApiError(
-                'Access denied: Unauthorized person. Your email is not in the "user" table.',
+                'Access denied: This account is not authorized. Please contact your Admin or Superadmin for workspace access.',
               );
               return;
             }
@@ -465,7 +465,7 @@ export function useTaskTrackStore() {
       if (!isSoleSuperadmin && !matched) {
         await signOutSupabase().catch(() => undefined);
         throw new Error(
-          'Access denied: Unauthorized person. Your email must be added in the "user" table by Superadmin or Admin.',
+          'Access denied: This account is not authorized. Please contact your Admin or Superadmin for workspace access.',
         );
       }
 

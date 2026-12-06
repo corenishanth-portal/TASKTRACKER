@@ -134,7 +134,7 @@ export function SplashAuthScreen() {
               <Text style={{ color: theme.textSecondary, fontSize: 11, marginTop: 2 }}>
                 • Superadmin: corenishanth@gmail.com (adds Admins){'\n'}
                 • Admins: Added by Superadmin (add Leads & Staff){'\n'}
-                • Staff: Added to "user" table by Admins
+                • Staff &amp; Leads: Added by Admins for workspace access
               </Text>
             </View>
 

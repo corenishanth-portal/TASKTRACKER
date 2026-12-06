@@ -448,10 +448,9 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   floatingBanner: {
-    position: 'absolute',
-    top: 16,
-    left: 16,
-    right: 16,
+    width: '100%',
+    paddingHorizontal: 16,
+    paddingTop: 12,
     zIndex: 40,
   },
   errorBanner: {

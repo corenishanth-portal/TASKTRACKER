@@ -124,7 +124,7 @@ export async function signInWithEmail(
     if (error) throw error;
     if (!data && cleanEmail !== 'corenishanth@gmail.com') {
       throw new Error(
-        'Email not found in "user" table. Ask Superadmin or an Admin to add your account.',
+        'This account is not authorized. Please contact your Admin or Superadmin for workspace access.',
       );
     }
 
