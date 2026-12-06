@@ -30,7 +30,7 @@ import {
   SEED_USERS,
   SEED_WORKS,
 } from '../data/seedData';
-import { isSupabaseConfigured, testConnection } from '../services/supabase';
+import { isSupabaseConfigured, supabase, testConnection } from '../services/supabase';
 import {
   deleteUserProfile,
   fetchTeamProfiles,
@@ -127,7 +127,7 @@ function loadInitialState(): PersistedState {
             domainPreset: parsed.domainPreset || 'school',
             hoursPerDay: hpd,
             language: parsed.language || 'en',
-            theme: parsed.theme || 'light',
+            theme: parsed.theme || 'dark',
             notificationSettings: mergedSettings,
           };
         }
@@ -146,7 +146,7 @@ function loadInitialState(): PersistedState {
     domainPreset: 'school',
     hoursPerDay: 8,
     language: 'en',
-    theme: 'light',
+    theme: 'dark',
     notificationSettings: DEFAULT_NOTIFICATION_SETTINGS,
   };
 }
@@ -1638,8 +1638,25 @@ export function useTaskTrackStore() {
     const isSoleSuperadmin =
       currentUser.email.toLowerCase() === 'corenishanth@gmail.com';
     const now = new Date().toISOString();
+    let freshLogoutAllowed = Boolean(currentUser.logoutAllowed);
 
-    if (isSoleSuperadmin || currentUser.logoutAllowed) {
+    if (!isSoleSuperadmin && isSupabaseConfigured && supabase) {
+      try {
+        const { data } = await supabase
+          .from('user')
+          .select('logout_allowed')
+          .ilike('email', currentUser.email.toLowerCase())
+          .limit(1)
+          .maybeSingle();
+        if (data && typeof data.logout_allowed === 'boolean') {
+          freshLogoutAllowed = data.logout_allowed;
+        }
+      } catch {
+        // Fallback to local state if offline
+      }
+    }
+
+    if (isSoleSuperadmin || freshLogoutAllowed) {
       const resetProfile: UserProfile = {
         ...currentUser,
         logoutAllowed: false,

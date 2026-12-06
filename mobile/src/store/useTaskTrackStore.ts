@@ -29,7 +29,7 @@ import {
   syncUserProfile,
 } from '../services/staffService';
 import { uploadProfileAvatar, uploadWorkAttachment } from '../services/storageService';
-import { isSupabaseConfigured, testConnection } from '../services/supabase';
+import { isSupabaseConfigured, supabase, testConnection } from '../services/supabase';
 import {
   deleteActivity as deleteActivityInDb,
   deleteNotification as deleteNotificationInDb,
@@ -321,7 +321,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
         domainPreset: 'school',
         hoursPerDay: 8,
         language: 'en',
-        theme: 'light',
+        theme: 'dark',
         notificationSettings: DEFAULT_NOTIFICATION_SETTINGS,
 
         authUser: null,
@@ -450,8 +450,25 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
           const isSoleSuperadmin =
             current.email.toLowerCase() === 'corenishanth@gmail.com';
           const now = new Date().toISOString();
+          let freshLogoutAllowed = Boolean(current.logoutAllowed);
 
-          if (isSoleSuperadmin || current.logoutAllowed) {
+          if (!isSoleSuperadmin && isSupabaseConfigured && supabase) {
+            try {
+              const { data } = await supabase
+                .from('user')
+                .select('logout_allowed')
+                .ilike('email', current.email.toLowerCase())
+                .limit(1)
+                .maybeSingle();
+              if (data && typeof data.logout_allowed === 'boolean') {
+                freshLogoutAllowed = data.logout_allowed;
+              }
+            } catch {
+              // Fallback to local state if offline
+            }
+          }
+
+          if (isSoleSuperadmin || freshLogoutAllowed) {
             const resetProfile: UserProfile = {
               ...current,
               logoutAllowed: false,
