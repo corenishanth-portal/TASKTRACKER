@@ -261,6 +261,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
               uid: user.uid,
               name: matched.name || user.displayName || 'Team Member',
               email: cleanEmail || matched.email,
+              avatarUrl: matched.avatarUrl || user.photoUrl || undefined,
               role: isSoleSuperadmin ? 'admin' : matched.role,
               updatedAt: now,
             }
@@ -274,6 +275,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
               staffStatus: 'active',
               staffCategory: 'non_teaching',
               department: 'School Campus HQ',
+              avatarUrl: user.photoUrl || undefined,
               createdAt: now,
               updatedAt: now,
             };
@@ -607,10 +609,16 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
               error: 'Name, Email ID, and Phone Number are required.',
             };
           }
-          if (
-            input.role === 'admin' &&
-            getCurrentUser().email.toLowerCase() !== 'corenishanth@gmail.com'
-          ) {
+          const isCallerSuperadmin =
+            getCurrentUser().email.toLowerCase() === 'corenishanth@gmail.com';
+          if (isCallerSuperadmin && input.role !== 'admin') {
+            return {
+              ok: false,
+              error:
+                'Superadmin (corenishanth@gmail.com) only adds Admin accounts. Admins add Leads & Staff.',
+            };
+          }
+          if (!isCallerSuperadmin && input.role === 'admin') {
             return {
               ok: false,
               error: 'Only Superadmin (corenishanth@gmail.com) can add Admin accounts.',

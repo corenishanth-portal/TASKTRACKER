@@ -34,6 +34,11 @@ export function CreateStaffModal({
   const addTeamMember = useTaskTrackStore((s) => s.addTeamMember);
   const updateTeamMember = useTaskTrackStore((s) => s.updateTeamMember);
   const uploadAvatar = useTaskTrackStore((s) => s.uploadAvatar);
+  const users = useTaskTrackStore((s) => s.users);
+  const activeDemoUid = useTaskTrackStore((s) => s.activeDemoUid);
+  const currentUser = users.find((u) => u.uid === activeDemoUid) || users[0];
+  const isCallerSuperadmin =
+    currentUser?.email.toLowerCase() === 'corenishanth@gmail.com';
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -65,7 +70,7 @@ export function CreateStaffModal({
       setEmail('');
       setPhone('');
       setDepartment('School Campus');
-      setRole('staff');
+      setRole(isCallerSuperadmin ? 'admin' : 'staff');
       setStaffCategory('non_teaching');
       setStaffStatus('active');
       setIsNextImportantLead(false);
@@ -225,7 +230,12 @@ export function CreateStaffModal({
 
           <Text style={[styles.label, { color: theme.textSecondary }]}>Role</Text>
           <View style={styles.chipsRow}>
-            {(['staff', 'lead', 'admin'] as UserRole[]).map((r) => (
+            {(isCallerSuperadmin && !editingMember
+              ? (['admin'] as UserRole[])
+              : isCallerSuperadmin
+                ? (['staff', 'lead', 'admin'] as UserRole[])
+                : (['staff', 'lead'] as UserRole[])
+            ).map((r) => (
               <Pressable
                 key={r}
                 onPress={() => setRole(r)}

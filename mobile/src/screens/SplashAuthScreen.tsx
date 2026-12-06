@@ -10,20 +10,17 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowRight, Flame, ShieldCheck } from 'lucide-react-native';
+import { Clock, Flame, Lock } from 'lucide-react-native';
 import { TRANSLATIONS } from '../config/i18n';
-import { isSupabaseConfigured } from '../services/supabase';
 import { useTaskTrackStore } from '../store/useTaskTrackStore';
 import { useAppTheme } from '../theme/theme';
 import { formatUserFriendlyError } from '../utils/apiResilience';
-import { AppAvatar, AppBadge, AppButton, AppCard } from '../components/UIPrimitives';
+import { AppButton, AppCard } from '../components/UIPrimitives';
 
 export function SplashAuthScreen() {
   const theme = useAppTheme();
-  const users = useTaskTrackStore((s) => s.users);
   const language = useTaskTrackStore((s) => s.language);
   const toggleLanguage = useTaskTrackStore((s) => s.toggleLanguage);
-  const switchDemoUser = useTaskTrackStore((s) => s.switchDemoUser);
   const handleEmailSignIn = useTaskTrackStore((s) => s.handleEmailSignIn);
   const handleGoogleSignIn = useTaskTrackStore((s) => s.handleGoogleSignIn);
 
@@ -96,6 +93,27 @@ export function SplashAuthScreen() {
           <Text style={[styles.heroSub, { color: theme.textSecondary }]}>
             {t.tagline}
           </Text>
+
+          <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16 }}>
+            <AppCard style={{ flex: 1, gap: 4 }}>
+              <Clock size={16} color={theme.accent} />
+              <Text style={{ color: theme.textPrimary, fontWeight: '700', fontSize: 12 }}>
+                Live Timers
+              </Text>
+              <Text style={{ color: theme.textMuted, fontSize: 11 }}>
+                Real-time step progress
+              </Text>
+            </AppCard>
+            <AppCard style={{ flex: 1, gap: 4 }}>
+              <Lock size={16} color={theme.teal} />
+              <Text style={{ color: theme.textPrimary, fontWeight: '700', fontSize: 12 }}>
+                Permanent Login
+              </Text>
+              <Text style={{ color: theme.textMuted, fontSize: 11 }}>
+                Admin-approved logout
+              </Text>
+            </AppCard>
+          </View>
 
           <AppCard style={styles.authCard}>
             <Text style={{ color: theme.textPrimary, fontSize: 16, fontWeight: '800' }}>

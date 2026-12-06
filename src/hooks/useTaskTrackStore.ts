@@ -452,6 +452,7 @@ export function useTaskTrackStore() {
             uid: user.uid,
             name: matched.name || user.displayName || 'Team Member',
             email: cleanEmail || matched.email,
+            avatarUrl: matched.avatarUrl || user.photoUrl || undefined,
             role: isSoleSuperadmin ? 'admin' : matched.role,
             updatedAt: now,
           }
@@ -464,6 +465,7 @@ export function useTaskTrackStore() {
             staffStatus: 'active',
             staffCategory: 'non_teaching',
             department: 'School Campus HQ',
+            avatarUrl: user.photoUrl || undefined,
             createdAt: now,
             updatedAt: now,
           };
@@ -582,10 +584,16 @@ export function useTaskTrackStore() {
           error: 'Enter a valid Name, Phone Number, and Google Sign-In Mail ID.',
         };
       }
-      if (
-        input.role === 'admin' &&
-        currentUser.email.toLowerCase() !== 'corenishanth@gmail.com'
-      ) {
+      const isCallerSuperadmin =
+        currentUser.email.toLowerCase() === 'corenishanth@gmail.com';
+      if (isCallerSuperadmin && input.role !== 'admin') {
+        return {
+          ok: false,
+          error:
+            'Superadmin (corenishanth@gmail.com) only adds Admin accounts. Admins add Leads & Staff.',
+        };
+      }
+      if (!isCallerSuperadmin && input.role === 'admin') {
         return {
           ok: false,
           error: 'Only Superadmin (corenishanth@gmail.com) can add Admin accounts.',

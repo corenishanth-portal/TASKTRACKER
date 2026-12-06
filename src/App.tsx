@@ -42,6 +42,12 @@ function TaskTrackAppContent({ store }: { store: ReturnType<typeof useTaskTrackS
   const theme = useAppTheme();
 
   const [enteredWorkspace, setEnteredWorkspace] = useState(false);
+
+  useEffect(() => {
+    if (store.authReady && store.authUser) {
+      setEnteredWorkspace(true);
+    }
+  }, [store.authReady, store.authUser]);
   const [activeTab, setActiveTab] = useState<NavTabKey>('dashboard');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedWorkId, setSelectedWorkId] = useState<string | null>(null);
@@ -290,6 +296,9 @@ function TaskTrackAppContent({ store }: { store: ReturnType<typeof useTaskTrackS
             open={staffModalOpen}
             leads={leads}
             editingMember={editingMember}
+            isCallerSuperadmin={
+              store.currentUser.email.toLowerCase() === 'corenishanth@gmail.com'
+            }
             onClose={() => {
               setStaffModalOpen(false);
               setEditingMember(null);

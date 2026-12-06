@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Platform,
   Pressable,
@@ -10,11 +11,12 @@ import {
   ViewStyle,
 } from 'react-native';
 import {
-  ArrowRight,
+  Bell,
+  CheckCircle2,
+  Clock,
+  Lock,
   ShieldCheck,
-  Star,
-  UserCheck,
-  Users,
+  Sparkles,
 } from 'lucide-react';
 import { AppLanguage, UserProfile } from '../types/domain';
 import { TRANSLATIONS } from '../config/i18n';
@@ -37,12 +39,6 @@ interface SplashLoginScreenProps {
   onEmailSignIn: (email: string, password: string) => Promise<UserProfile>;
   onToggleLanguage: () => void;
 }
-
-const ROLE_ORDER: Record<UserProfile['role'], number> = {
-  admin: 0,
-  lead: 1,
-  staff: 2,
-};
 
 function GoogleMarkIcon() {
   return (
@@ -68,9 +64,7 @@ function GoogleMarkIcon() {
 }
 
 export function SplashLoginScreen({
-  users,
   language,
-  onSelectDemoUser,
   onGoogleSignIn,
   onEmailSignIn,
   onToggleLanguage,
@@ -82,6 +76,18 @@ export function SplashLoginScreen({
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const t = TRANSLATIONS[language];
+
+  const handleGoogleClick = async () => {
+    setAuthError(null);
+    setSigningIn(true);
+    try {
+      await onGoogleSignIn();
+    } catch (err) {
+      setAuthError(formatUserFriendlyError(err));
+    } finally {
+      setSigningIn(false);
+    }
+  };
 
   const handleEmailSubmit = async () => {
     setAuthError(null);
@@ -99,24 +105,6 @@ export function SplashLoginScreen({
     }
   };
 
-  const sortedUsers = [...users].sort(
-    (a, b) =>
-      ROLE_ORDER[a.role] - ROLE_ORDER[b.role] ||
-      Number(Boolean(b.isNextImportantLead)) - Number(Boolean(a.isNextImportantLead)),
-  );
-
-  const handleGoogleClick = async () => {
-    setAuthError(null);
-    setSigningIn(true);
-    try {
-      await onGoogleSignIn();
-    } catch (err) {
-      setAuthError(formatUserFriendlyError(err));
-    } finally {
-      setSigningIn(false);
-    }
-  };
-
   return (
     <View style={[styles.screen, { backgroundColor: theme.bgSplash }]}>
       <FireWavesBackdrop intensity="hero" />
@@ -125,7 +113,10 @@ export function SplashLoginScreen({
         style={styles.scroll}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingHorizontal: layout.isPhone ? 16 : 36, paddingVertical: layout.isPhone ? 16 : 28 },
+          {
+            paddingHorizontal: layout.isPhone ? 16 : 36,
+            paddingVertical: layout.isPhone ? 16 : 28,
+          },
         ]}
       >
         {/* Top Bar */}
@@ -134,7 +125,9 @@ export function SplashLoginScreen({
             <View style={[styles.brandBadge, { backgroundColor: theme.accent }]}>
               <FlameEmberIcon size={22} />
             </View>
-            <Text style={[styles.brandTitle, { color: theme.textPrimary }]}>{t.appName}</Text>
+            <Text style={[styles.brandTitle, { color: theme.textPrimary }]}>
+              {t.appName}
+            </Text>
           </View>
 
           <Pressable
@@ -156,7 +149,7 @@ export function SplashLoginScreen({
           </Pressable>
         </View>
 
-        {/* Main Split Layout (Desktop side-by-side, Mobile stacked) */}
+        {/* Balanced 2-Column Layout */}
         <View
           style={[
             styles.mainGrid,
@@ -167,36 +160,206 @@ export function SplashLoginScreen({
             },
           ]}
         >
-          {/* Left Hero */}
-          <View style={[styles.heroCol, layout.isDesktop && { flex: 1 }]}>
-            <Text
-              style={[
-                styles.heroTitle,
-                {
-                  color: theme.textPrimary,
-                  fontSize: layout.isDesktop ? 56 : layout.isTablet ? 44 : 34,
-                  lineHeight: layout.isDesktop ? 62 : layout.isTablet ? 50 : 40,
-                },
-              ]}
+          {/* Left Animated Hero & Live Feature Showcase */}
+          <View style={[styles.heroCol, layout.isDesktop && { flex: 1.1 }]}>
+            <motion.div
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5 }}
             >
-              {t.appName}
-            </Text>
-            <Text
-              style={[
-                styles.heroSubtitle,
-                {
-                  color: theme.textSecondary,
-                  fontSize: layout.isDesktop ? 18 : 15,
-                  lineHeight: layout.isDesktop ? 27 : 22,
-                },
-              ]}
-            >
-              {language === 'ta'
-                ? 'குழு பணிகளை ஒதுக்கி, ஒவ்வொரு நிலையையும் நேரடியாகக் கண்காணித்து நேரத்தில் முடிக்கவும்.'
-                : 'Assign team work, track live progress step by step, and finish schedules on time.'}
-            </Text>
+              <View
+                style={[
+                  styles.heroKickerPill,
+                  {
+                    backgroundColor: theme.accentSoft,
+                    borderColor: theme.accentBorder,
+                  },
+                ]}
+              >
+                <Sparkles size={13} color={theme.accent} />
+                <Text style={[styles.heroKickerText, { color: theme.accentText }]}>
+                  Live Team Operations · Permanent Device Session
+                </Text>
+              </View>
 
-            <View style={styles.ctaRow}>
+              <Text
+                style={[
+                  styles.heroTitle,
+                  {
+                    color: theme.textPrimary,
+                    fontSize: layout.isDesktop ? 54 : layout.isTablet ? 42 : 34,
+                    lineHeight: layout.isDesktop ? 60 : layout.isTablet ? 48 : 40,
+                  },
+                ]}
+              >
+                {t.appName}
+              </Text>
+              <Text
+                style={[
+                  styles.heroSubtitle,
+                  {
+                    color: theme.textSecondary,
+                    fontSize: layout.isDesktop ? 17 : 15,
+                    lineHeight: layout.isDesktop ? 26 : 22,
+                  },
+                ]}
+              >
+                {language === 'ta'
+                  ? 'குழு பணிகளை ஒதுக்கி, ஒவ்வொரு நிலையையும் நேரடியாகக் கண்காணித்து நேரத்தில் முடிக்கவும்.'
+                  : 'Assign team work, track live step progress with real-time timers, and keep device sessions securely controlled by Admins.'}
+              </Text>
+            </motion.div>
+
+            {/* Animated Floating Showcase Cards */}
+            <View style={styles.showcaseGrid}>
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: [0, -5, 0] }}
+                transition={{
+                  opacity: { duration: 0.55, delay: 0.1 },
+                  y: { duration: 4.2, repeat: Infinity, ease: 'easeInOut' },
+                }}
+              >
+                <View
+                  style={[
+                    styles.showcaseCard,
+                    PRIORITY_GLOW_SHADOW,
+                    {
+                      backgroundColor:
+                        theme.mode === 'dark'
+                          ? 'rgba(15, 23, 42, 0.9)'
+                          : 'rgba(255, 255, 255, 0.94)',
+                      borderColor: theme.accentBorder,
+                    },
+                  ]}
+                >
+                  <View style={styles.showcaseTop}>
+                    <View style={styles.showcaseIconRow}>
+                      <Clock size={16} color={theme.accent} />
+                      <Text style={[styles.showcaseTitle, { color: theme.textPrimary }]}>
+                        Live Work Timer &amp; Steps
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.timerBadge,
+                        TABULAR_NUM_STYLE,
+                        { color: theme.accentText, backgroundColor: theme.accentSoft },
+                      ]}
+                    >
+                      01h 24m 18s
+                    </Text>
+                  </View>
+                  <View style={[styles.progressTrack, { backgroundColor: theme.bgMuted }]}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        { width: '75%', backgroundColor: theme.accent },
+                      ]}
+                    />
+                  </View>
+                  <Text style={[styles.showcaseSub, { color: theme.textSecondary }]}>
+                    3 / 4 steps verified · Gentle auto reminders &amp; end-time alarm active
+                  </Text>
+                </View>
+              </motion.div>
+
+              <View style={styles.showcaseTwoCol}>
+                <motion.div
+                  style={{ flex: 1 }}
+                  initial={{ opacity: 0, y: 22 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.55, delay: 0.2 }}
+                >
+                  <View
+                    style={[
+                      styles.showcaseMiniCard,
+                      DESKTOP_CARD_SHADOW,
+                      {
+                        backgroundColor:
+                          theme.mode === 'dark'
+                            ? 'rgba(15, 23, 42, 0.88)'
+                            : 'rgba(255, 255, 255, 0.92)',
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Lock size={16} color={theme.teal} />
+                    <Text style={[styles.miniTitle, { color: theme.textPrimary }]}>
+                      Permanent Login Lock
+                    </Text>
+                    <Text style={[styles.miniBody, { color: theme.textMuted }]}>
+                      Staff, Leads &amp; Admins stay signed in; Admin approves device logout.
+                    </Text>
+                  </View>
+                </motion.div>
+
+                <motion.div
+                  style={{ flex: 1 }}
+                  initial={{ opacity: 0, y: 22 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.55, delay: 0.3 }}
+                >
+                  <View
+                    style={[
+                      styles.showcaseMiniCard,
+                      DESKTOP_CARD_SHADOW,
+                      {
+                        backgroundColor:
+                          theme.mode === 'dark'
+                            ? 'rgba(15, 23, 42, 0.88)'
+                            : 'rgba(255, 255, 255, 0.92)',
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Bell size={16} color={theme.amber} />
+                    <Text style={[styles.miniTitle, { color: theme.textPrimary }]}>
+                      Instant Team Alerts
+                    </Text>
+                    <Text style={[styles.miniBody, { color: theme.textMuted }]}>
+                      Real-time step nudges, photo proofs &amp; problem escalation.
+                    </Text>
+                  </View>
+                </motion.div>
+              </View>
+            </View>
+          </View>
+
+          {/* Right Arranged Login Module */}
+          <motion.div
+            style={{ width: layout.isDesktop ? 440 : '100%', maxWidth: 480 }}
+            initial={{ opacity: 0, y: 20, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.5, delay: 0.12 }}
+          >
+            <View
+              style={[
+                styles.loginModuleCard,
+                DESKTOP_CARD_SHADOW,
+                {
+                  backgroundColor:
+                    theme.mode === 'dark'
+                      ? 'rgba(15, 23, 42, 0.94)'
+                      : 'rgba(255, 255, 255, 0.96)',
+                  borderColor: theme.accentBorder,
+                },
+              ]}
+            >
+              <View style={styles.loginModuleHeader}>
+                <View style={[styles.loginModuleIcon, { backgroundColor: theme.accentSoft }]}>
+                  <ShieldCheck size={20} color={theme.accent} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.loginModuleTitle, { color: theme.textPrimary }]}>
+                    Authorized Sign-In
+                  </Text>
+                  <Text style={[styles.loginModuleSub, { color: theme.textMuted }]}>
+                    Sign in with your approved workspace account
+                  </Text>
+                </View>
+              </View>
+
               <Pressable
                 onPress={handleGoogleClick}
                 disabled={signingIn}
@@ -207,7 +370,6 @@ export function SplashLoginScreen({
                   {
                     backgroundColor: hovered ? theme.accentHover : theme.accent,
                     opacity: signingIn ? 0.6 : pressed ? 0.92 : 1,
-                    width: layout.isPhone ? '100%' : undefined,
                   },
                   Platform.OS === 'web' && ({ cursor: signingIn ? 'wait' : 'pointer' } as ViewStyle),
                 ]}
@@ -217,106 +379,106 @@ export function SplashLoginScreen({
                   {signingIn ? 'Connecting...' : t.signInGoogle}
                 </Text>
               </Pressable>
-            </View>
 
-            {authError ? (
-              <View
-                accessibilityRole="alert"
-                style={[
-                  styles.authErrorBox,
-                  { backgroundColor: theme.amberSoft, borderColor: theme.amberBorder },
-                ]}
-              >
-                <Text style={[styles.authErrorText, { color: theme.amberText }]}>{authError}</Text>
+              <View style={styles.orDivider}>
+                <View style={[styles.orLine, { backgroundColor: theme.border }]} />
+                <Text style={[styles.orLabel, { color: theme.textMuted }]}>OR</Text>
+                <View style={[styles.orLine, { backgroundColor: theme.border }]} />
               </View>
-            ) : null}
 
-            {/* Email & Password Sign-In */}
-            <View
-              style={[
-                styles.emailBox,
-                {
-                  backgroundColor:
-                    theme.mode === 'dark' ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.9)',
-                  borderColor: theme.border,
-                },
-              ]}
-            >
-              <Text style={[styles.emailBoxTitle, { color: theme.textPrimary }]}>
-                {language === 'ta' ? 'மின்னஞ்சல் உள்நுழைவு' : 'Registered Email Sign-In'}
-              </Text>
-              <TextInput
-                value={emailInput}
-                onChangeText={setEmailInput}
-                placeholder="name@school.org"
-                placeholderTextColor={theme.textMuted}
-                autoCapitalize="none"
-                keyboardType="email-address"
+              <View style={styles.emailSection}>
+                <Text style={[styles.emailBoxTitle, { color: theme.textPrimary }]}>
+                  {language === 'ta' ? 'மின்னஞ்சல் உள்நுழைவு' : 'Registered Email Sign-In'}
+                </Text>
+                <TextInput
+                  value={emailInput}
+                  onChangeText={setEmailInput}
+                  placeholder="name@school.org"
+                  placeholderTextColor={theme.textMuted}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  style={[
+                    styles.emailInput,
+                    {
+                      backgroundColor: theme.bgCanvas,
+                      borderColor: theme.border,
+                      color: theme.textPrimary,
+                    },
+                  ]}
+                />
+                <TextInput
+                  value={passwordInput}
+                  onChangeText={setPasswordInput}
+                  placeholder="Password"
+                  placeholderTextColor={theme.textMuted}
+                  secureTextEntry
+                  style={[
+                    styles.emailInput,
+                    {
+                      backgroundColor: theme.bgCanvas,
+                      borderColor: theme.border,
+                      color: theme.textPrimary,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={handleEmailSubmit}
+                  disabled={signingIn}
+                  accessibilityRole="button"
+                  style={({ hovered }) => [
+                    styles.emailSubmitBtn,
+                    {
+                      backgroundColor: hovered ? theme.bgSurfaceHover : theme.bgMuted,
+                      borderColor: theme.border,
+                      opacity: signingIn ? 0.6 : 1,
+                    },
+                    Platform.OS === 'web' && ({ cursor: 'pointer' } as ViewStyle),
+                  ]}
+                >
+                  <Text style={[styles.emailSubmitText, { color: theme.textPrimary }]}>
+                    {signingIn ? 'Signing in...' : 'Sign In with Email'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              {authError ? (
+                <View
+                  accessibilityRole="alert"
+                  style={[
+                    styles.authErrorBox,
+                    { backgroundColor: theme.amberSoft, borderColor: theme.amberBorder },
+                  ]}
+                >
+                  <Text style={[styles.authErrorText, { color: theme.amberText }]}>
+                    {authError}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View
                 style={[
-                  styles.emailInput,
-                  {
-                    backgroundColor: theme.bgCanvas,
-                    borderColor: theme.border,
-                    color: theme.textPrimary,
-                  },
-                ]}
-              />
-              <TextInput
-                value={passwordInput}
-                onChangeText={setPasswordInput}
-                placeholder="Password"
-                placeholderTextColor={theme.textMuted}
-                secureTextEntry
-                style={[
-                  styles.emailInput,
-                  {
-                    backgroundColor: theme.bgCanvas,
-                    borderColor: theme.border,
-                    color: theme.textPrimary,
-                  },
-                ]}
-              />
-              <Pressable
-                onPress={handleEmailSubmit}
-                disabled={signingIn}
-                accessibilityRole="button"
-                style={({ hovered }) => [
-                  styles.emailSubmitBtn,
-                  {
-                    backgroundColor: hovered ? theme.bgSurfaceHover : theme.bgMuted,
-                    borderColor: theme.border,
-                    opacity: signingIn ? 0.6 : 1,
-                  },
-                  Platform.OS === 'web' && ({ cursor: 'pointer' } as ViewStyle),
+                  styles.policyBox,
+                  { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder },
                 ]}
               >
-                <Text style={[styles.emailSubmitText, { color: theme.textPrimary }]}>
-                  {signingIn ? 'Signing in...' : 'Sign In with Email'}
+                <View style={styles.policyHeader}>
+                  <CheckCircle2 size={14} color={theme.accentText} />
+                  <Text style={[styles.policyTitle, { color: theme.accentText }]}>
+                    Role Access &amp; Permanent Session Policy
+                  </Text>
+                </View>
+                <Text style={[styles.policyLine, { color: theme.textSecondary }]}>
+                  • Superadmin: corenishanth@gmail.com (adds Admins)
                 </Text>
-              </Pressable>
+                <Text style={[styles.policyLine, { color: theme.textSecondary }]}>
+                  • Admins: Added by Superadmin (add Leads &amp; Staff)
+                </Text>
+                <Text style={[styles.policyLine, { color: theme.textSecondary }]}>
+                  • Logout requires Admin / Superadmin permission
+                </Text>
+              </View>
             </View>
-
-            {/* Role Hierarchy Policy */}
-            <View
-              style={[
-                styles.policyBox,
-                { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder },
-              ]}
-            >
-              <Text style={[styles.policyTitle, { color: theme.accentText }]}>
-                Role Access Policy
-              </Text>
-              <Text style={[styles.policyLine, { color: theme.textSecondary }]}>
-                • Superadmin: corenishanth@gmail.com (adds Admins)
-              </Text>
-              <Text style={[styles.policyLine, { color: theme.textSecondary }]}>
-                • Admins: Added by Superadmin (add Leads & Staff)
-              </Text>
-              <Text style={[styles.policyLine, { color: theme.textSecondary }]}>
-                • Leads & Staff: Stored in "user" table by Admins
-              </Text>
-            </View>
-          </View>
+          </motion.div>
         </View>
 
         {/* Footer */}
@@ -367,58 +529,158 @@ const styles = StyleSheet.create({
   },
   brandTitle: {
     fontFamily: RN_FONTS.display,
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: '800',
-    letterSpacing: -0.4,
   },
   langChip: {
-    minHeight: 40,
-    paddingHorizontal: 14,
-    borderRadius: 12,
     borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
   },
   langText: {
     fontFamily: RN_FONTS.body,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   mainGrid: {
     width: '100%',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 'auto',
+    justifyContent: 'space-between',
   },
   heroCol: {
+    gap: 16,
     width: '100%',
-    gap: 14,
+  },
+  heroKickerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    marginBottom: 12,
+  },
+  heroKickerText: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 12,
+    fontWeight: '700',
   },
   heroTitle: {
     fontFamily: RN_FONTS.display,
     fontWeight: '800',
-    letterSpacing: -1,
+    marginBottom: 8,
   },
   heroSubtitle: {
     fontFamily: RN_FONTS.body,
-    maxWidth: 460,
+    maxWidth: 520,
   },
-  ctaRow: {
+  showcaseGrid: {
+    gap: 12,
+    marginTop: 8,
+    maxWidth: 540,
+  },
+  showcaseCard: {
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 16,
+    gap: 10,
+  },
+  showcaseTop: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  showcaseIconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  showcaseTitle: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  timerBadge: {
+    fontSize: 12,
+    fontWeight: '800',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  progressTrack: {
+    height: 7,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  showcaseSub: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 12,
+  },
+  showcaseTwoCol: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  showcaseMiniCard: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 14,
+    gap: 5,
+  },
+  miniTitle: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  miniBody: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  loginModuleCard: {
+    borderWidth: 1,
+    borderRadius: 22,
+    padding: 22,
+    gap: 14,
+    width: '100%',
+  },
+  loginModuleHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginTop: 4,
+  },
+  loginModuleIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loginModuleTitle: {
+    fontFamily: RN_FONTS.display,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  loginModuleSub: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 12,
   },
   googleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    minHeight: 46,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 13,
+    borderRadius: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 18,
   },
   googleBtnText: {
     fontFamily: RN_FONTS.body,
@@ -426,94 +688,77 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
   },
-  orText: {
+  orDivider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  orLine: {
+    flex: 1,
+    height: 1,
+  },
+  orLabel: {
     fontFamily: RN_FONTS.body,
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  emailSection: {
+    gap: 9,
+  },
+  emailBoxTitle: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  emailInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
+  },
+  emailSubmitBtn: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  emailSubmitText: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 13,
+    fontWeight: '700',
   },
   authErrorBox: {
     borderWidth: 1,
     borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    maxWidth: 440,
+    padding: 11,
   },
   authErrorText: {
     fontFamily: RN_FONTS.body,
     fontSize: 12,
-    lineHeight: 18,
-  },
-  accessCard: {
-    width: '100%',
-    borderRadius: 24,
-    borderWidth: 1,
-    padding: 20,
-    gap: 14,
-  },
-  accessHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  accessTitle: {
-    fontFamily: RN_FONTS.display,
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  memberCount: {
-    fontSize: 12,
     fontWeight: '600',
   },
-  profileListScroll: {
-    maxHeight: 370,
-  },
-  userRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    minHeight: 58,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 16,
+  policyBox: {
     borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    gap: 3,
   },
-  avatarBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  userInfo: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  userNameLine: {
+  policyHeader: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
+    marginBottom: 2,
   },
-  userName: {
+  policyTitle: {
     fontFamily: RN_FONTS.body,
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '800',
   },
-  starInline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  starLabel: {
+  policyLine: {
     fontFamily: RN_FONTS.body,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  userMeta: {
-    fontFamily: RN_FONTS.body,
-    fontSize: 11,
+    fontSize: 11.5,
+    lineHeight: 17,
   },
   footer: {
     width: '100%',
@@ -529,53 +774,5 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#FFFFFF',
-  },
-  emailBox: {
-    borderWidth: 1,
-    borderRadius: 16,
-    padding: 14,
-    gap: 10,
-    maxWidth: 440,
-  },
-  emailBoxTitle: {
-    fontFamily: RN_FONTS.body,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  emailInput: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 13,
-  },
-  emailSubmitBtn: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  emailSubmitText: {
-    fontFamily: RN_FONTS.body,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  policyBox: {
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 12,
-    gap: 3,
-    maxWidth: 440,
-  },
-  policyTitle: {
-    fontFamily: RN_FONTS.body,
-    fontSize: 12,
-    fontWeight: '800',
-    marginBottom: 2,
-  },
-  policyLine: {
-    fontFamily: RN_FONTS.body,
-    fontSize: 12,
-    lineHeight: 17,
   },
 });

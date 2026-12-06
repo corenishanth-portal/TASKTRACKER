@@ -31,6 +31,7 @@ interface CreateStaffModalProps {
   open: boolean;
   leads: UserProfile[];
   editingMember?: UserProfile | null;
+  isCallerSuperadmin?: boolean;
   onClose: () => void;
   onCreateMember: (input: {
     name: string;
@@ -65,6 +66,7 @@ export function CreateStaffModal({
   open,
   leads,
   editingMember,
+  isCallerSuperadmin = false,
   onClose,
   onCreateMember,
   onUpdateMember,
@@ -106,7 +108,7 @@ export function CreateStaffModal({
       setName('');
       setPhone('');
       setEmail('');
-      setRole('staff');
+      setRole(isCallerSuperadmin ? 'admin' : 'staff');
       setAvatarUrl(undefined);
       setStaffStatus('active');
       setStaffCategory('teaching');
@@ -393,12 +395,18 @@ export function CreateStaffModal({
                   theme={theme}
                   label="Access Mode / Role"
                   value={role}
-                  disabled={isProtectedAdmin}
-                  options={[
-                    { value: 'staff', label: 'Staff (Do Work & Steps)' },
-                    { value: 'lead', label: 'Lead (Assign & Monitor Works)' },
-                    { value: 'admin', label: 'Admin (Full Superadmin Access)' },
-                  ]}
+                  disabled={isProtectedAdmin || (isCallerSuperadmin && !isEditing)}
+                  options={
+                    isCallerSuperadmin && !isEditing
+                      ? [{ value: 'admin', label: 'Admin (Added by Superadmin)' }]
+                      : [
+                          { value: 'staff', label: 'Staff (Do Work & Steps)' },
+                          { value: 'lead', label: 'Lead (Assign & Monitor Works)' },
+                          ...(isCallerSuperadmin
+                            ? [{ value: 'admin', label: 'Admin' }]
+                            : []),
+                        ]
+                  }
                   onValueChange={(val) => setRole(val as UserRole)}
                   accessibilityLabel="Access Mode / Role"
                 />
