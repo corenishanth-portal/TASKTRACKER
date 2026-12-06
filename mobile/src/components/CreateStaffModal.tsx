@@ -230,11 +230,9 @@ export function CreateStaffModal({
 
           <Text style={[styles.label, { color: theme.textSecondary }]}>Role</Text>
           <View style={styles.chipsRow}>
-            {(isCallerSuperadmin && !editingMember
-              ? (['admin'] as UserRole[])
-              : isCallerSuperadmin
-                ? (['staff', 'lead', 'admin'] as UserRole[])
-                : (['staff', 'lead'] as UserRole[])
+            {(isCallerSuperadmin
+              ? (['admin', 'lead', 'staff', 'non_staff'] as UserRole[])
+              : (['staff', 'non_staff', 'lead'] as UserRole[])
             ).map((r) => (
               <Pressable
                 key={r}

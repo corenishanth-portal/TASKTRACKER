@@ -32,7 +32,7 @@ export function CreateWorkModal({
   const createWork = useTaskTrackStore((s) => s.createWork);
   const updateWork = useTaskTrackStore((s) => s.updateWork);
 
-  const leads = users.filter((u) => u.role === 'lead' || u.role === 'admin');
+  const leads = users.filter((u) => u.role === 'lead' || u.role === 'admin' || u.role === 'superadmin');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [scheduleType, setScheduleType] = useState<WorkScheduleType>('upcoming');

@@ -153,7 +153,7 @@ export function CreateStaffModal({
         role:
           editingMember.uid === 'admin_1' ||
           editingMember.email.toLowerCase() === 'corenishanth@gmail.com'
-            ? 'admin'
+            ? 'superadmin'
             : role,
         staffStatus,
         staffCategory,
@@ -395,16 +395,19 @@ export function CreateStaffModal({
                   theme={theme}
                   label="Access Mode / Role"
                   value={role}
-                  disabled={isProtectedAdmin || (isCallerSuperadmin && !isEditing)}
+                  disabled={isProtectedAdmin}
                   options={
-                    isCallerSuperadmin && !isEditing
-                      ? [{ value: 'admin', label: 'Admin (Added by Superadmin)' }]
-                      : [
-                          { value: 'staff', label: 'Staff (Do Work & Steps)' },
+                    isCallerSuperadmin
+                      ? [
+                          { value: 'admin', label: 'Admin (Manage Staff & Works)' },
                           { value: 'lead', label: 'Lead (Assign & Monitor Works)' },
-                          ...(isCallerSuperadmin
-                            ? [{ value: 'admin', label: 'Admin' }]
-                            : []),
+                          { value: 'staff', label: 'Staff (Teaching / Field Work)' },
+                          { value: 'non_staff', label: 'Non-Staff (Utility / Support)' },
+                        ]
+                      : [
+                          { value: 'staff', label: 'Staff (Teaching / Field Work)' },
+                          { value: 'non_staff', label: 'Non-Staff (Utility / Support)' },
+                          { value: 'lead', label: 'Lead (Assign & Monitor Works)' },
                         ]
                   }
                   onValueChange={(val) => setRole(val as UserRole)}

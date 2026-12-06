@@ -135,8 +135,8 @@ export function WorkTrackerPage({
   const activeList = categorized[statusTab];
   const cardWidth =
     layout.columns === 3 ? '32.2%' : layout.columns === 2 ? '48.8%' : '100%';
-  const canEdit = currentUser.role === 'admin' || currentUser.role === 'lead';
-  const canDelete = currentUser.role === 'admin';
+  const canEdit = currentUser.role === 'admin' || currentUser.role === 'superadmin' || currentUser.role === 'lead';
+  const canDelete = currentUser.role === 'admin' || currentUser.role === 'superadmin';
 
   return (
     <View style={styles.page}>
@@ -150,7 +150,7 @@ export function WorkTrackerPage({
           </Text>
         </View>
 
-        {(currentUser.role === 'admin' || currentUser.role === 'lead') ? (
+        {(currentUser.role === 'admin' || currentUser.role === 'superadmin' || currentUser.role === 'lead') ? (
           <RNButton
             theme={theme}
             variant="primary"
@@ -251,12 +251,12 @@ export function WorkTrackerPage({
               : 'Create an Instant, Every Day, or Up-Coming work schedule with auto days & end-time alarm.'
           }
           actionLabel={
-            currentUser.role === 'admin' || currentUser.role === 'lead'
+            currentUser.role === 'admin' || currentUser.role === 'superadmin' || currentUser.role === 'lead'
               ? 'Schedule New Work'
               : undefined
           }
           onAction={
-            currentUser.role === 'admin' || currentUser.role === 'lead'
+            currentUser.role === 'admin' || currentUser.role === 'superadmin' || currentUser.role === 'lead'
               ? onOpenCreateWork
               : undefined
           }

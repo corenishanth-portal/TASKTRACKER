@@ -37,7 +37,7 @@ export function HistoryExportPage({
   const theme = useAppTheme();
   const layout = useResponsiveLayout();
   const { completed } = categorizeWorks(works);
-  const isAdmin = currentUser.role === 'admin';
+  const isAdmin = currentUser.role === 'admin' || currentUser.role === 'superadmin';
   const showDesktopTable = layout.width >= 768;
 
   return (

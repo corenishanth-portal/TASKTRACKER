@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'lead' | 'staff';
+export type UserRole = 'superadmin' | 'admin' | 'lead' | 'staff' | 'non_staff';
 
 export type StaffStatus = 'active' | 'on_duty' | 'busy' | 'offline';
 

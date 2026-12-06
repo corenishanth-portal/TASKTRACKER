@@ -214,7 +214,9 @@ export function useTaskTrackStore() {
   );
 
   const scopedNotifications = useMemo(() => {
-    if (currentUser.role === 'admin') return state.notifications;
+    if (currentUser.role === 'admin' || currentUser.role === 'superadmin') {
+      return state.notifications;
+    }
     return state.notifications.filter((n) => n.userId === currentUser.uid);
   }, [state.notifications, currentUser]);
 
@@ -425,12 +427,7 @@ export function useTaskTrackStore() {
       const cleanEmail = (user.email || '').toLowerCase();
       let remoteUsers = state.users;
       if (isSupabaseConfigured) {
-        try {
-          const fetched = await fetchTeamProfiles();
-          if (fetched.length > 0) remoteUsers = fetched;
-        } catch {
-          // Offline fallback
-        }
+        remoteUsers = await fetchTeamProfiles();
       }
 
       const matched = remoteUsers.find(
@@ -441,7 +438,7 @@ export function useTaskTrackStore() {
       if (!isSoleSuperadmin && !matched) {
         await signOutSupabase().catch(() => undefined);
         throw new Error(
-          'Access denied: Your email must be added by Superadmin (corenishanth@gmail.com) or an Admin in the "user" table first.',
+          'Access denied: Unauthorized person. Your email must be added in the "user" table by Superadmin or Admin.',
         );
       }
 
@@ -453,7 +450,7 @@ export function useTaskTrackStore() {
             name: matched.name || user.displayName || 'Team Member',
             email: cleanEmail || matched.email,
             avatarUrl: matched.avatarUrl || user.photoUrl || undefined,
-            role: isSoleSuperadmin ? 'admin' : matched.role,
+            role: isSoleSuperadmin ? 'superadmin' : matched.role,
             updatedAt: now,
           }
         : {
@@ -461,7 +458,7 @@ export function useTaskTrackStore() {
             name: user.displayName || 'Nishanth V',
             email: cleanEmail,
             phone: '+91 98400 11001',
-            role: 'admin',
+            role: 'superadmin',
             staffStatus: 'active',
             staffCategory: 'non_teaching',
             department: 'School Campus HQ',
@@ -585,12 +582,12 @@ export function useTaskTrackStore() {
         };
       }
       const isCallerSuperadmin =
-        currentUser.email.toLowerCase() === 'corenishanth@gmail.com';
-      if (isCallerSuperadmin && input.role !== 'admin') {
+        currentUser.email.toLowerCase() === 'corenishanth@gmail.com' ||
+        currentUser.role === 'superadmin';
+      if (input.role === 'superadmin') {
         return {
           ok: false,
-          error:
-            'Superadmin (corenishanth@gmail.com) only adds Admin accounts. Admins add Leads & Staff.',
+          error: 'Only corenishanth@gmail.com can hold the Superadmin role.',
         };
       }
       if (!isCallerSuperadmin && input.role === 'admin') {
@@ -1652,7 +1649,9 @@ export function useTaskTrackStore() {
       void syncUserProfile(requestedProfile).catch(reportSyncError);
     }
 
-    const admins = state.users.filter((u) => u.role === 'admin');
+    const admins = state.users.filter(
+      (u) => u.role === 'admin' || u.role === 'superadmin',
+    );
     admins.forEach((admin) => {
       emitNotification(
         admin.uid,

@@ -117,7 +117,7 @@ export function DashboardPage({
   return (
     <View style={styles.page}>
       {/* Superadmin Fire Wave Command Banner */}
-      {currentUser.role === 'admin' ? (
+      {(currentUser.role === 'admin' || currentUser.role === 'superadmin') ? (
         <View
           style={[
             styles.adminBanner,
@@ -316,9 +316,9 @@ export function DashboardPage({
             <Text style={[styles.readySubtitle, { color: theme.textSecondary }]}>
               Add your staff accounts first, then create an Instant, Every Day, or Up-Coming work schedule.
             </Text>
-            {(currentUser.role === 'admin' || currentUser.role === 'lead') ? (
+            {((currentUser.role === 'admin' || currentUser.role === 'superadmin') || currentUser.role === 'lead') ? (
               <View style={styles.readyActions}>
-                {currentUser.role === 'admin' ? (
+                {(currentUser.role === 'admin' || currentUser.role === 'superadmin') ? (
                   <RNButton
                     theme={theme}
                     variant="primary"

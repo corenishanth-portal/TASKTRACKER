@@ -80,8 +80,8 @@ export function WorkCard({
   const workMsgs = messages.filter((m) => m.workId === work.id);
   const latestMsg = workMsgs[workMsgs.length - 1];
   const problemCount = workMsgs.filter((m) => m.isProblem).length;
-  const canEdit = currentUser.role === 'admin' || currentUser.role === 'lead';
-  const canDelete = currentUser.role === 'admin';
+  const canEdit = currentUser.role === 'admin' || currentUser.role === 'superadmin' || currentUser.role === 'lead';
+  const canDelete = currentUser.role === 'admin' || currentUser.role === 'superadmin';
 
   const isPastEnd =
     work.status !== 'completed' &&

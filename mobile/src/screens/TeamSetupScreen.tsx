@@ -40,7 +40,7 @@ export function TeamSetupScreen() {
 
   const currentUser =
     users.find((u) => u.uid === activeDemoUid) || users[0] || SEED_USERS[0];
-  const isAdmin = currentUser.role === 'admin';
+  const isAdmin = currentUser.role === 'admin' || currentUser.role === 'superadmin';
   const t = TRANSLATIONS[language];
 
   const filtered = useMemo(() => {
@@ -135,7 +135,7 @@ export function TeamSetupScreen() {
                   <AppBadge
                     label={item.role.toUpperCase()}
                     tone={
-                      item.role === 'admin'
+                      item.role === 'admin' || item.role === 'superadmin'
                         ? 'accent'
                         : item.role === 'lead'
                           ? 'teal'

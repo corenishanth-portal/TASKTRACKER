@@ -124,7 +124,7 @@ export function WorkDetailDrawer({
     setTimeout(() => setCopied(false), 1800);
   };
 
-  const isAdmin = currentUser.role === 'admin';
+  const isAdmin = currentUser.role === 'admin' || currentUser.role === 'superadmin';
   const isLeadOrAdmin = isAdmin || currentUser.role === 'lead';
   const lead = users.find((u) => u.uid === work.leadId);
   const workingStaffs = work.staffIds

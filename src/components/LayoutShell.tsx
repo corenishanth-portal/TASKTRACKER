@@ -126,7 +126,7 @@ export function LayoutShell({
   }, [onTabChange, language]);
 
   const roleText =
-    currentUser.role === 'admin'
+    (currentUser.role === 'admin' || currentUser.role === 'superadmin')
       ? t.roleAdmin
       : currentUser.role === 'lead'
         ? currentUser.isNextImportantLead
@@ -255,9 +255,9 @@ export function LayoutShell({
               })}
             </View>
 
-            {(currentUser.role === 'admin' || currentUser.role === 'lead') && !sidebarCollapsed ? (
+            {((currentUser.role === 'admin' || currentUser.role === 'superadmin') || currentUser.role === 'lead') && !sidebarCollapsed ? (
               <View style={[styles.quickActionsBox, { borderTopColor: theme.border }]}>
-                {currentUser.role === 'admin' ? (
+                {(currentUser.role === 'admin' || currentUser.role === 'superadmin') ? (
                   <RNButton
                     theme={theme}
                     variant="primary"
@@ -465,20 +465,20 @@ export function LayoutShell({
                 </Pressable>
               ) : null}
 
-              {(currentUser.role === 'admin' || currentUser.role === 'lead') && !layout.isPhone ? (
+              {((currentUser.role === 'admin' || currentUser.role === 'superadmin') || currentUser.role === 'lead') && !layout.isPhone ? (
                 <RNButton
                   theme={theme}
                   variant="primary"
                   compact
-                  label={currentUser.role === 'admin' ? 'Create Staff' : 'Schedule Work'}
+                  label={(currentUser.role === 'admin' || currentUser.role === 'superadmin') ? 'Create Staff' : 'Schedule Work'}
                   icon={
-                    currentUser.role === 'admin' ? (
+                    (currentUser.role === 'admin' || currentUser.role === 'superadmin') ? (
                       <UserPlus size={14} color="#FFFFFF" />
                     ) : (
                       <Clock size={14} color="#FFFFFF" />
                     )
                   }
-                  onPress={currentUser.role === 'admin' ? onOpenCreateStaff : onOpenCreateWork}
+                  onPress={(currentUser.role === 'admin' || currentUser.role === 'superadmin') ? onOpenCreateStaff : onOpenCreateWork}
                 />
               ) : null}
             </View>

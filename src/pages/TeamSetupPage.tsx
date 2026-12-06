@@ -60,7 +60,7 @@ export function TeamSetupPage({
   const theme = useAppTheme();
   const layout = useResponsiveLayout();
   const [categoryFilter, setCategoryFilter] = useState<'all' | StaffCategory>('all');
-  const isAdmin = currentUser.role === 'admin';
+  const isAdmin = currentUser.role === 'admin' || currentUser.role === 'superadmin';
   const eligibleLeads = users.filter((u) => u.role !== 'admin');
   const activePriorityLead = users.find((u) => u.isNextImportantLead);
 
@@ -244,7 +244,7 @@ export function TeamSetupPage({
           const staffCat: StaffCategory = member.staffCategory || 'non_teaching';
           const isTeaching = staffCat === 'teaching';
           const Icon =
-            member.role === 'admin'
+            member.role === 'admin' || member.role === 'superadmin'
               ? ShieldCheck
               : member.role === 'lead'
                 ? UserCheck

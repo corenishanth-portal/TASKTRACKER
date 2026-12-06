@@ -60,7 +60,7 @@ export function WorkDetailScreen() {
   const work = works.find((w) => w.id === workId);
   const currentUser =
     users.find((u) => u.uid === activeDemoUid) || users[0] || SEED_USERS[0];
-  const canManage = currentUser.role === 'admin' || currentUser.role === 'lead';
+  const canManage = currentUser.role === 'admin' || currentUser.role === 'superadmin' || currentUser.role === 'lead';
 
   const workMessages = useMemo(
     () => messages.filter((m) => m.workId === workId),

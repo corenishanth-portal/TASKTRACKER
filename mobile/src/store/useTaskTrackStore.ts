@@ -233,12 +233,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
         const cleanEmail = (user.email || '').toLowerCase();
         let remoteUsers = get().users;
         if (isSupabaseConfigured) {
-          try {
-            const fetched = await fetchTeamProfiles();
-            if (fetched.length > 0) remoteUsers = fetched;
-          } catch {
-            // Offline fallback
-          }
+          remoteUsers = await fetchTeamProfiles();
         }
         const matched = remoteUsers.find(
           (u) => u.email.toLowerCase() === cleanEmail,
@@ -249,7 +244,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
           await signOutSupabase().catch(() => undefined);
           set({ authUser: null, enteredWorkspace: false });
           throw new Error(
-            'Access denied: Your email must be added by Superadmin (corenishanth@gmail.com) or an Admin in the "user" table first.',
+            'Access denied: Unauthorized person. Your email must be added in the "user" table by Superadmin or Admin.',
           );
         }
 
@@ -262,7 +257,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
               name: matched.name || user.displayName || 'Team Member',
               email: cleanEmail || matched.email,
               avatarUrl: matched.avatarUrl || user.photoUrl || undefined,
-              role: isSoleSuperadmin ? 'admin' : matched.role,
+              role: isSoleSuperadmin ? 'superadmin' : matched.role,
               updatedAt: now,
             }
           : {
@@ -271,7 +266,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
               name: user.displayName || 'Nishanth V',
               email: cleanEmail,
               phone: '+91 98400 11001',
-              role: 'admin',
+              role: 'superadmin',
               staffStatus: 'active',
               staffCategory: 'non_teaching',
               department: 'School Campus HQ',
@@ -476,7 +471,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
           }
 
           get()
-            .users.filter((u) => u.role === 'admin')
+            .users.filter((u) => u.role === 'admin' || u.role === 'superadmin')
             .forEach((admin) => {
               get().emitNotification(
                 admin.uid,
@@ -610,12 +605,12 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
             };
           }
           const isCallerSuperadmin =
-            getCurrentUser().email.toLowerCase() === 'corenishanth@gmail.com';
-          if (isCallerSuperadmin && input.role !== 'admin') {
+            getCurrentUser().email.toLowerCase() === 'corenishanth@gmail.com' ||
+            getCurrentUser().role === 'superadmin';
+          if (input.role === 'superadmin') {
             return {
               ok: false,
-              error:
-                'Superadmin (corenishanth@gmail.com) only adds Admin accounts. Admins add Leads & Staff.',
+              error: 'Only corenishanth@gmail.com can hold the Superadmin role.',
             };
           }
           if (!isCallerSuperadmin && input.role === 'admin') {

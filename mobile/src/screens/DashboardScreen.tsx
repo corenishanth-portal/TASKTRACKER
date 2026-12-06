@@ -57,7 +57,7 @@ export function DashboardScreen() {
       notifications.filter(
         (n) =>
           !n.read &&
-          (currentUser.role === 'admin' || n.userId === currentUser.uid),
+          ((currentUser.role === 'admin' || currentUser.role === 'superadmin') || n.userId === currentUser.uid),
       ).length,
     [notifications, currentUser],
   );
@@ -72,7 +72,7 @@ export function DashboardScreen() {
     (u) => u.staffStatus === 'active' || u.staffStatus === 'on_duty',
   ).length;
   const t = TRANSLATIONS[language];
-  const canManage = currentUser.role === 'admin' || currentUser.role === 'lead';
+  const canManage = (currentUser.role === 'admin' || currentUser.role === 'superadmin') || currentUser.role === 'lead';
 
   return (
     <SafeAreaView
@@ -198,7 +198,7 @@ export function DashboardScreen() {
               icon={<Plus size={16} color="#FFFFFF" />}
               style={{ flex: 1 }}
             />
-            {currentUser.role === 'admin' ? (
+            {(currentUser.role === 'admin' || currentUser.role === 'superadmin') ? (
               <AppButton
                 title="Add Staff"
                 variant="secondary"

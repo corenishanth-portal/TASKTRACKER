@@ -36,7 +36,7 @@ export function PrioritySpotlight({
 }: PrioritySpotlightProps) {
   const theme = useAppTheme();
   const layout = useResponsiveLayout();
-  const isAdmin = currentUser.role === 'admin';
+  const isAdmin = currentUser.role === 'admin' || currentUser.role === 'superadmin';
   const eligibleLeads = users.filter((u) => u.role !== 'admin');
 
   if (!priorityLead && !priorityWork && !(isAdmin && eligibleLeads.length > 0)) {

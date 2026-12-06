@@ -158,7 +158,7 @@ export function scopeWorksForUser(
   works: WorkItem[],
   user: UserProfile,
 ): WorkItem[] {
-  if (user.role === 'admin') return works;
+  if (user.role === 'admin' || user.role === 'superadmin') return works;
   if (user.role === 'lead') {
     return works.filter(
       (w) => w.leadId === user.uid || w.createdBy === user.uid || w.staffIds.includes(user.uid),
@@ -329,7 +329,7 @@ export function applyWorkScheduleStaffStatus(
 ): UserProfile[] {
   const assignedSet = new Set(assignedStaffIds);
   return users.map((u) => {
-    if (!assignedSet.has(u.uid) || u.role === 'admin') return u;
+    if (!assignedSet.has(u.uid) || u.role === 'admin' || u.role === 'superadmin') return u;
     return {
       ...u,
       staffStatus: 'on_duty',
@@ -346,7 +346,7 @@ export function reconcileStaffStatusAfterWorkChange(
 ): UserProfile[] {
   const affectedSet = new Set(affectedStaffIds);
   return users.map((u) => {
-    if (!affectedSet.has(u.uid) || u.role === 'admin') return u;
+    if (!affectedSet.has(u.uid) || u.role === 'admin' || u.role === 'superadmin') return u;
     const stillScheduled = works.some(
       (w) => w.status !== 'completed' && w.staffIds.includes(u.uid),
     );

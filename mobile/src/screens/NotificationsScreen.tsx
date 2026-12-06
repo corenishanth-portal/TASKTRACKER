@@ -24,7 +24,7 @@ export function NotificationsScreen() {
     users.find((u) => u.uid === activeDemoUid) || users[0] || SEED_USERS[0];
 
   const scoped = useMemo(() => {
-    if (currentUser.role === 'admin') return notifications;
+    if (currentUser.role === 'admin' || currentUser.role === 'superadmin') return notifications;
     return notifications.filter((n) => n.userId === currentUser.uid);
   }, [notifications, currentUser]);
 

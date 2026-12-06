@@ -19,7 +19,7 @@ export const SEED_USERS: UserProfile[] = [
     name: 'Nishanth V',
     email: 'corenishanth@gmail.com',
     phone: '+91 98400 11001',
-    role: 'admin',
+    role: 'superadmin',
     staffStatus: 'active',
     staffCategory: 'non_teaching',
     department: 'School Campus HQ',

@@ -41,7 +41,7 @@ export function WorkTrackerScreen() {
 
   const currentUser =
     users.find((u) => u.uid === activeDemoUid) || users[0] || SEED_USERS[0];
-  const canManage = currentUser.role === 'admin' || currentUser.role === 'lead';
+  const canManage = currentUser.role === 'admin' || currentUser.role === 'superadmin' || currentUser.role === 'lead';
   const t = TRANSLATIONS[language];
 
   const filtered = useMemo(() => {
