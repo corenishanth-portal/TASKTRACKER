@@ -40,6 +40,7 @@ export async function saveWork(work: WorkItem): Promise<void> {
 
       const payload = {
         id: workId,
+        org_id: clampStr(work.orgId, 64) || 'default_org',
         created_by: user?.id || clampStr(work.createdBy, 128),
         title: clampStr(work.title, 160),
         description: clampStr(work.description, 1000),
@@ -123,6 +124,7 @@ export async function saveWorkMessage(message: WorkMessage): Promise<void> {
 
       const { error } = await client.from('work_messages').insert({
         id: msgId,
+        org_id: clampStr(message.orgId, 64) || 'default_org',
         work_id: clampStr(message.workId, 128),
         sender_id: user?.id || clampStr(message.senderId, 128),
         sender_name: clampStr(message.senderName, 100),
@@ -165,6 +167,7 @@ export async function saveNotification(notif: NotificationItem): Promise<void> {
       const { error } = await client.from('notifications').upsert(
         {
           id: notifId,
+          org_id: clampStr(notif.orgId, 64) || 'default_org',
           user_id: clampStr(notif.userId, 128),
           type: notif.type,
           title: clampStr(notif.title, 140),
@@ -206,6 +209,7 @@ export async function saveActivity(activity: ActivityLog): Promise<void> {
 
       const { error } = await client.from('activities').insert({
         id: actId,
+        org_id: clampStr(activity.orgId, 64) || 'default_org',
         actor_id: user?.id || clampStr(activity.actorId, 128),
         actor_name: clampStr(activity.actorName, 100),
         action: clampStr(activity.action, 80),

@@ -31,6 +31,7 @@ export type DomainPresetKey =
 
 export interface UserProfile {
   uid: string;
+  orgId?: string;
   name: string;
   email: string;
   phone: string;
@@ -57,6 +58,7 @@ export interface WorkStep {
 
 export interface WorkItem {
   id: string;
+  orgId?: string;
   title: string;
   description: string;
   scheduleType: WorkScheduleType;
@@ -84,6 +86,7 @@ export interface WorkItem {
 
 export interface WorkMessage {
   id: string;
+  orgId?: string;
   workId: string;
   senderId: string;
   senderName: string;
@@ -97,6 +100,7 @@ export interface WorkMessage {
 
 export interface NotificationItem {
   id: string;
+  orgId?: string;
   userId: string;
   type: NotificationType;
   title: string;
@@ -108,6 +112,7 @@ export interface NotificationItem {
 
 export interface ActivityLog {
   id: string;
+  orgId?: string;
   actorId: string;
   actorName: string;
   action: string;

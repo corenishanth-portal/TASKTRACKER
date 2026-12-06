@@ -5,6 +5,7 @@ const SUPERADMIN_EMAIL = 'nishanthv041@gmail.com';
 
 interface ProfileRow {
   uid: string;
+  org_id?: string;
   auth_id?: string | null;
   name: string;
   email: string;
@@ -22,6 +23,7 @@ interface ProfileRow {
 function rowToProfile(row: ProfileRow): UserProfile {
   return {
     uid: row.uid,
+    orgId: row.org_id || 'default_org',
     name: row.name,
     email: row.email,
     phone: row.phone,
@@ -67,6 +69,7 @@ export async function syncUserProfile(profile: UserProfile): Promise<void> {
 
       const payload: Record<string, unknown> = {
         uid: targetUid,
+        org_id: clampStr(profile.orgId, 64) || 'default_org',
         name: clampStr(profile.name, 100) || 'Member',
         email: clampStr(profile.email, 160),
         phone: clampStr(profile.phone, 24) || '+91 0000000000',
