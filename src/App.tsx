@@ -37,6 +37,7 @@ import {
   useAppTheme,
 } from './theme/rnTheme';
 import { RNButton } from './components/RNPrimitives';
+import { PWAInstallPrompt } from './components/PWAInstallPrompt';
 
 function TaskTrackAppContent({ store }: { store: ReturnType<typeof useTaskTrackStore> }) {
   const theme = useAppTheme();
@@ -135,6 +136,7 @@ function TaskTrackAppContent({ store }: { store: ReturnType<typeof useTaskTrackS
   return (
     <SafeAreaView style={[styles.safeRoot, { backgroundColor: theme.bgCanvas }]}>
       <StatusBar barStyle={store.state.theme === 'dark' ? 'light-content' : 'dark-content'} />
+      <PWAInstallPrompt />
 
       {!enteredWorkspace ? (
         <View style={styles.splashWrap}>

@@ -77,7 +77,11 @@ export async function registerMessagingServiceWorker(): Promise<ServiceWorkerReg
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
     return null;
   }
-  return null;
+  try {
+    return await navigator.serviceWorker.register('/sw.js');
+  } catch {
+    return null;
+  }
 }
 
 export async function requestBrowserPushPermission(): Promise<NotificationPermission | 'unsupported'> {
