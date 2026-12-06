@@ -1,0 +1,6 @@
+{
+  "name": "TaskTrack",
+  "description": "Work, Step & Duration Tracker with Superadmin, Lead, and Staff workflows, automatic step notifications, and team messaging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

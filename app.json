@@ -1,0 +1,15 @@
+{
+  "name": "TaskTrack",
+  "displayName": "TaskTrack",
+  "expo": {
+    "name": "TaskTrack",
+    "slug": "tasktrack",
+    "version": "1.0.0",
+    "orientation": "default",
+    "platforms": ["ios", "android", "web"],
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    }
+  }
+}

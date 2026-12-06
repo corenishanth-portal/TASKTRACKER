@@ -1,0 +1,47 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    font-family: 'Manrope', 'Noto Sans Tamil', sans-serif;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Tamil', sans-serif;
+    text-wrap: balance;
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.priority-glow-ring {
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.24), 0 10px 26px -10px rgba(234, 88, 12, 0.32);
+}
+
+.fire-gradient-surface {
+  background: linear-gradient(135deg, #c2410c 0%, #ea580c 45%, #d97706 100%);
+}
+
+.dark .fire-gradient-surface {
+  background: linear-gradient(135deg, #7c2d12 0%, #9a3412 45%, #b45309 100%);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}
