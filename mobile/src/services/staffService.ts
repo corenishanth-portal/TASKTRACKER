@@ -104,6 +104,24 @@ export async function syncUserProfile(profile: UserProfile): Promise<void> {
         payload.lead_id = clampStr(profile.leadId, 128);
       }
 
+      const cleanEmail = clampStr(profile.email, 160).toLowerCase();
+      const { data: existingByEmail } = await client
+        .from('user')
+        .select('uid')
+        .ilike('email', cleanEmail)
+        .limit(1)
+        .maybeSingle();
+
+      if (existingByEmail?.uid) {
+        const { uid: _ignoreUid, ...updateFields } = payload;
+        const { error } = await client
+          .from('user')
+          .update(updateFields)
+          .eq('uid', existingByEmail.uid);
+        if (error) throw error;
+        return;
+      }
+
       const { error } = await client
         .from('user')
         .upsert(payload, { onConflict: 'uid' });

@@ -258,7 +258,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
         const profile: UserProfile = matched
           ? {
               ...matched,
-              uid: user.uid,
+              uid: matched.uid,
               name: matched.name || user.displayName || 'Team Member',
               email: cleanEmail || matched.email,
               avatarUrl: matched.avatarUrl || user.photoUrl || undefined,

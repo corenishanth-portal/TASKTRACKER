@@ -64,7 +64,12 @@ export async function executeResilientSupabase<T>(
     if (isRateLimitError(error)) {
       supabaseCooldown.trigger(15000);
     }
-    const message = error instanceof Error ? error.message : String(error);
+    const message =
+      error instanceof Error
+        ? error.message
+        : error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string'
+          ? (error as { message: string }).message
+          : String(error);
     console.error(`Supabase Error (${contextLabel}):`, message);
     throw error instanceof Error ? error : new Error(message);
   }
