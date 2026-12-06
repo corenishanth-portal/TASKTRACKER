@@ -1,0 +1,60 @@
+{
+  "expo": {
+    "name": "TaskTrack",
+    "slug": "tasktrack",
+    "scheme": "tasktrack",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFFAF5"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.tasktrack.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "TaskTrack uses your camera to capture work proof photos and profile avatars.",
+        "NSPhotoLibraryUsageDescription": "TaskTrack accesses your photo library to upload profile pictures and work attachments."
+      }
+    },
+    "android": {
+      "package": "com.tasktrack.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#EA580C",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE",
+        "android.permission.CAMERA"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "color": "#EA580C"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow TaskTrack to access your photos for avatars and work proof attachments."
+        }
+      ],
+      "expo-sharing",
+      "expo-web-browser"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": ""
+      }
+    }
+  }
+}

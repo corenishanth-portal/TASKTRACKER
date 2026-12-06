@@ -48,6 +48,7 @@ import {
   useAppTheme,
 } from '../theme/rnTheme';
 import { RNButton, RNInput, RNSelect } from './RNPrimitives';
+import { UserPhotoAvatar } from './UserPhotoAvatar';
 
 interface WorkDetailDrawerProps {
   work: WorkItem | null;
@@ -386,9 +387,12 @@ export function WorkDetailDrawer({
                       ]}
                     >
                       <View style={styles.staffDetailTop}>
-                        <Text numberOfLines={1} style={[styles.staffName, { color: theme.textPrimary }]}>
-                          {staff.name}
-                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+                          <UserPhotoAvatar user={staff} size={28} />
+                          <Text numberOfLines={1} style={[styles.staffName, { color: theme.textPrimary }]}>
+                            {staff.name}
+                          </Text>
+                        </View>
                         <View style={styles.inlineIconMeta}>
                           <Text style={[styles.staffStatusText, { color: theme.accentText }]}>
                             {staff.staffStatus.replace('_', ' ')}

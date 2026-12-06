@@ -5,6 +5,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   ViewStyle,
 } from 'react-native';
@@ -33,6 +34,7 @@ interface SplashLoginScreenProps {
   language: AppLanguage;
   onSelectDemoUser: (uid: string) => void;
   onGoogleSignIn: () => Promise<UserProfile>;
+  onEmailSignIn: (email: string, password: string) => Promise<UserProfile>;
   onToggleLanguage: () => void;
 }
 
@@ -70,13 +72,32 @@ export function SplashLoginScreen({
   language,
   onSelectDemoUser,
   onGoogleSignIn,
+  onEmailSignIn,
   onToggleLanguage,
 }: SplashLoginScreenProps) {
   const theme = useAppTheme();
   const layout = useResponsiveLayout();
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
   const t = TRANSLATIONS[language];
+
+  const handleEmailSubmit = async () => {
+    setAuthError(null);
+    if (!emailInput.trim() || !passwordInput) {
+      setAuthError('Enter your registered email and password.');
+      return;
+    }
+    setSigningIn(true);
+    try {
+      await onEmailSignIn(emailInput, passwordInput);
+    } catch (err) {
+      setAuthError(formatUserFriendlyError(err));
+    } finally {
+      setSigningIn(false);
+    }
+  };
 
   const sortedUsers = [...users].sort(
     (a, b) =>
@@ -196,11 +217,6 @@ export function SplashLoginScreen({
                   {signingIn ? 'Connecting...' : t.signInGoogle}
                 </Text>
               </Pressable>
-              <Text style={[styles.orText, { color: theme.textSecondary }]}>
-                {language === 'ta'
-                  ? 'அல்லது கீழே உள்ள சுயவிவரத்துடன் நுழையவும்'
-                  : 'or enter directly with a profile'}
-              </Text>
             </View>
 
             {authError ? (
@@ -214,111 +230,92 @@ export function SplashLoginScreen({
                 <Text style={[styles.authErrorText, { color: theme.amberText }]}>{authError}</Text>
               </View>
             ) : null}
-          </View>
 
-          {/* Right Access Panel */}
-          <View
-            style={[
-              styles.accessCard,
-              DESKTOP_CARD_SHADOW,
-              layout.isDesktop && { flex: 1 },
-              {
-                backgroundColor:
-                  theme.mode === 'dark' ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)',
-                borderColor: theme.accentBorder,
-              },
-            ]}
-          >
-            <View style={styles.accessHeader}>
-              <Text style={[styles.accessTitle, { color: theme.textPrimary }]}>
-                Workspace Access
+            {/* Email & Password Sign-In */}
+            <View
+              style={[
+                styles.emailBox,
+                {
+                  backgroundColor:
+                    theme.mode === 'dark' ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.9)',
+                  borderColor: theme.border,
+                },
+              ]}
+            >
+              <Text style={[styles.emailBoxTitle, { color: theme.textPrimary }]}>
+                {language === 'ta' ? 'மின்னஞ்சல் உள்நுழைவு' : 'Registered Email Sign-In'}
               </Text>
-              <Text style={[styles.memberCount, TABULAR_NUM_STYLE, { color: theme.textMuted }]}>
-                {users.length} {users.length === 1 ? 'Member' : 'Members'}
-              </Text>
+              <TextInput
+                value={emailInput}
+                onChangeText={setEmailInput}
+                placeholder="name@school.org"
+                placeholderTextColor={theme.textMuted}
+                autoCapitalize="none"
+                keyboardType="email-address"
+                style={[
+                  styles.emailInput,
+                  {
+                    backgroundColor: theme.bgCanvas,
+                    borderColor: theme.border,
+                    color: theme.textPrimary,
+                  },
+                ]}
+              />
+              <TextInput
+                value={passwordInput}
+                onChangeText={setPasswordInput}
+                placeholder="Password"
+                placeholderTextColor={theme.textMuted}
+                secureTextEntry
+                style={[
+                  styles.emailInput,
+                  {
+                    backgroundColor: theme.bgCanvas,
+                    borderColor: theme.border,
+                    color: theme.textPrimary,
+                  },
+                ]}
+              />
+              <Pressable
+                onPress={handleEmailSubmit}
+                disabled={signingIn}
+                accessibilityRole="button"
+                style={({ hovered }) => [
+                  styles.emailSubmitBtn,
+                  {
+                    backgroundColor: hovered ? theme.bgSurfaceHover : theme.bgMuted,
+                    borderColor: theme.border,
+                    opacity: signingIn ? 0.6 : 1,
+                  },
+                  Platform.OS === 'web' && ({ cursor: 'pointer' } as ViewStyle),
+                ]}
+              >
+                <Text style={[styles.emailSubmitText, { color: theme.textPrimary }]}>
+                  {signingIn ? 'Signing in...' : 'Sign In with Email'}
+                </Text>
+              </Pressable>
             </View>
 
-            <ScrollView
-              style={styles.profileListScroll}
-              contentContainerStyle={{ gap: 10 }}
-              showsVerticalScrollIndicator
+            {/* Role Hierarchy Policy */}
+            <View
+              style={[
+                styles.policyBox,
+                { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder },
+              ]}
             >
-              {sortedUsers.map((user) => {
-                const isLead = user.role === 'lead';
-                const isAdmin = user.role === 'admin';
-                const Icon = isAdmin ? ShieldCheck : isLead ? UserCheck : Users;
-                return (
-                  <Pressable
-                    key={user.uid}
-                    onPress={() => onSelectDemoUser(user.uid)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Enter workspace as ${user.name}`}
-                    style={({ hovered, pressed }) => [
-                      styles.userRow,
-                      user.isNextImportantLead && PRIORITY_GLOW_SHADOW,
-                      {
-                        backgroundColor: user.isNextImportantLead
-                          ? theme.amberSoft
-                          : isAdmin
-                            ? hovered
-                              ? theme.accentBorder
-                              : theme.accentSoft
-                            : hovered
-                              ? theme.bgSurfaceHover
-                              : theme.bgMuted,
-                        borderColor: user.isNextImportantLead
-                          ? theme.amberBorder
-                          : isAdmin
-                            ? theme.accentBorder
-                            : theme.border,
-                        opacity: pressed ? 0.92 : 1,
-                      },
-                      Platform.OS === 'web' && ({ cursor: 'pointer' } as ViewStyle),
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.avatarBox,
-                        {
-                          backgroundColor: isAdmin
-                            ? theme.accent
-                            : isLead
-                              ? theme.amber
-                              : theme.bgSurface,
-                        },
-                      ]}
-                    >
-                      <Icon
-                        size={18}
-                        color={isAdmin || isLead ? '#FFFFFF' : theme.textPrimary}
-                      />
-                    </View>
-
-                    <View style={styles.userInfo}>
-                      <View style={styles.userNameLine}>
-                        <Text numberOfLines={1} style={[styles.userName, { color: theme.textPrimary }]}>
-                          {user.name}
-                        </Text>
-                        {user.isNextImportantLead ? (
-                          <View style={styles.starInline}>
-                            <Star size={12} color={theme.amber} />
-                            <Text style={[styles.starLabel, { color: theme.amberText }]}>
-                              Next-Important Lead
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-                      <Text numberOfLines={1} style={[styles.userMeta, { color: theme.textSecondary }]}>
-                        {isAdmin ? t.roleAdmin : isLead ? t.roleLead : t.roleStaff} ·{' '}
-                        {user.staffStatus.replace('_', ' ')} · {user.email}
-                      </Text>
-                    </View>
-
-                    <ArrowRight size={16} color={theme.accent} />
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+              <Text style={[styles.policyTitle, { color: theme.accentText }]}>
+                Role Access Policy
+              </Text>
+              <Text style={[styles.policyLine, { color: theme.textSecondary }]}>
+                • Superadmin: corenishanth@gmail.com (adds Admins)
+              </Text>
+              <Text style={[styles.policyLine, { color: theme.textSecondary }]}>
+                • Admins: Added by Superadmin (add Leads & Staff)
+              </Text>
+              <Text style={[styles.policyLine, { color: theme.textSecondary }]}>
+                • Leads & Staff: Stored in "user" table by Admins
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -532,5 +529,53 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  emailBox: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 14,
+    gap: 10,
+    maxWidth: 440,
+  },
+  emailBoxTitle: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  emailInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13,
+  },
+  emailSubmitBtn: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  emailSubmitText: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  policyBox: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    gap: 3,
+    maxWidth: 440,
+  },
+  policyTitle: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 12,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  policyLine: {
+    fontFamily: RN_FONTS.body,
+    fontSize: 12,
+    lineHeight: 17,
   },
 });

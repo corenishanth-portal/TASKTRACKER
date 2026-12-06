@@ -80,7 +80,7 @@ export async function testConnection(): Promise<boolean> {
     await supabaseDedup.run('test:connection', () =>
       withExponentialBackoff(
         async () => {
-          const { error } = await supabase.from('profiles').select('uid').limit(1);
+          const { error } = await supabase.from('user').select('uid').limit(1);
           if (error) throw error;
           return true;
         },

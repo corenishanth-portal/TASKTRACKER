@@ -17,7 +17,7 @@ export const SEED_USERS: UserProfile[] = [
   {
     uid: 'admin_1',
     name: 'Nishanth V',
-    email: 'nishanthv041@gmail.com',
+    email: 'corenishanth@gmail.com',
     phone: '+91 98400 11001',
     role: 'admin',
     staffStatus: 'active',

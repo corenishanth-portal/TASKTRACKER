@@ -41,6 +41,7 @@ interface CreateStaffModalProps {
     staffCategory: StaffCategory;
     department?: string;
     leadId?: string;
+    avatarUrl?: string;
     isNextImportantLead?: boolean;
   }) => { ok: boolean; member?: UserProfile; error?: string };
   onUpdateMember: (
@@ -54,6 +55,7 @@ interface CreateStaffModalProps {
       staffCategory?: StaffCategory;
       department?: string;
       leadId?: string;
+      avatarUrl?: string;
       isNextImportantLead?: boolean;
     },
   ) => { ok: boolean; error?: string };
@@ -79,6 +81,7 @@ export function CreateStaffModal({
   const [department, setDepartment] = useState('Primary & High Faculty');
   const [leadId, setLeadId] = useState(leads[0]?.uid || '');
   const [isNextImportantLead, setIsNextImportantLead] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -98,11 +101,13 @@ export function CreateStaffModal({
       );
       setLeadId(editingMember.leadId || leads[0]?.uid || '');
       setIsNextImportantLead(Boolean(editingMember.isNextImportantLead));
+      setAvatarUrl(editingMember.avatarUrl);
     } else {
       setName('');
       setPhone('');
       setEmail('');
       setRole('staff');
+      setAvatarUrl(undefined);
       setStaffStatus('active');
       setStaffCategory('teaching');
       setDepartment('Primary & High Faculty');
@@ -145,13 +150,14 @@ export function CreateStaffModal({
         email,
         role:
           editingMember.uid === 'admin_1' ||
-          editingMember.email.toLowerCase() === 'nishanthv041@gmail.com'
+          editingMember.email.toLowerCase() === 'corenishanth@gmail.com'
             ? 'admin'
             : role,
         staffStatus,
         staffCategory,
         department,
         leadId: role === 'staff' ? leadId || leads[0]?.uid : undefined,
+        avatarUrl,
         isNextImportantLead: role === 'lead' ? isNextImportantLead : false,
       });
       if (!result.ok) {
@@ -171,6 +177,7 @@ export function CreateStaffModal({
       staffCategory,
       department,
       leadId: role === 'staff' ? leadId || leads[0]?.uid : undefined,
+      avatarUrl,
       isNextImportantLead: role === 'lead' ? isNextImportantLead : false,
     });
     if (!result.ok) {
@@ -185,7 +192,7 @@ export function CreateStaffModal({
   const deptSuggestions = CAMPUS_DEPARTMENT_SUGGESTIONS[staffCategory];
   const isProtectedAdmin =
     editingMember?.uid === 'admin_1' ||
-    editingMember?.email.toLowerCase() === 'nishanthv041@gmail.com';
+    editingMember?.email.toLowerCase() === 'corenishanth@gmail.com';
 
   return (
     <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
@@ -241,6 +248,56 @@ export function CreateStaffModal({
             contentContainerStyle={styles.bodyContent}
             keyboardShouldPersistTaps="handled"
           >
+            {/* Member Photo Upload */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View
+                style={{
+                  width: 52,
+                  height: 52,
+                  borderRadius: 26,
+                  overflow: 'hidden',
+                  backgroundColor: theme.accentSoft,
+                  borderWidth: 1,
+                  borderColor: theme.accentBorder,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    alt={name || 'Avatar'}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  <Text style={{ color: theme.accentText, fontWeight: '700', fontSize: 16 }}>
+                    {(name || 'M').slice(0, 2).toUpperCase()}
+                  </Text>
+                )}
+              </View>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
+                  Profile Photo
+                </Text>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === 'string') {
+                        setAvatarUrl(reader.result);
+                      }
+                    };
+                    reader.readAsDataURL(file);
+                  }}
+                  style={{ fontSize: 12, color: theme.textSecondary }}
+                />
+              </View>
+            </View>
+
             {/* Teaching vs Non-Teaching Division */}
             <View style={{ gap: 8 }}>
               <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>

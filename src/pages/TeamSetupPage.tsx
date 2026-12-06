@@ -26,6 +26,7 @@ import {
   useAppTheme,
 } from '../theme/rnTheme';
 import { RNButton, RNCard, RNSelect, RNSegmentedControl } from '../components/RNPrimitives';
+import { UserPhotoAvatar } from '../components/UserPhotoAvatar';
 
 interface TeamSetupPageProps {
   currentUser: UserProfile;
@@ -43,6 +44,7 @@ interface TeamSetupPageProps {
     },
   ) => void;
   onChangeNextImportantLead: (uid: string | null) => void;
+  onSetLogoutPermission?: (uid: string, allowed: boolean) => void;
 }
 
 export function TeamSetupPage({
@@ -53,6 +55,7 @@ export function TeamSetupPage({
   onDeleteMember,
   onUpdateMember,
   onChangeNextImportantLead,
+  onSetLogoutPermission,
 }: TeamSetupPageProps) {
   const theme = useAppTheme();
   const layout = useResponsiveLayout();
@@ -237,7 +240,7 @@ export function TeamSetupPage({
           const canEditStatus = isAdmin || member.uid === currentUser.uid;
           const isSuperadmin =
             member.uid === 'admin_1' ||
-            member.email.toLowerCase() === 'nishanthv041@gmail.com';
+            member.email.toLowerCase() === 'corenishanth@gmail.com';
           const staffCat: StaffCategory = member.staffCategory || 'non_teaching';
           const isTeaching = staffCat === 'teaching';
           const Icon =
@@ -263,28 +266,7 @@ export function TeamSetupPage({
             >
               <View style={styles.memberTopRow}>
                 <View style={styles.memberIdentity}>
-                  <View
-                    style={[
-                      styles.avatarBox,
-                      {
-                        backgroundColor:
-                          member.role === 'admin'
-                            ? theme.accent
-                            : member.role === 'lead'
-                              ? theme.amber
-                              : theme.bgMuted,
-                      },
-                    ]}
-                  >
-                    <Icon
-                      size={18}
-                      color={
-                        member.role === 'admin' || member.role === 'lead'
-                          ? '#FFFFFF'
-                          : theme.textPrimary
-                      }
-                    />
-                  </View>
+                  <UserPhotoAvatar user={member} size={40} />
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                     <Text numberOfLines={1} style={[styles.memberName, { color: theme.textPrimary }]}>
                       {member.name}
@@ -420,6 +402,48 @@ export function TeamSetupPage({
                   icon={<Star size={14} color={theme.amberText} />}
                   onPress={() => onChangeNextImportantLead(member.uid)}
                 />
+              ) : null}
+
+              {isAdmin && !isSuperadmin && onSetLogoutPermission ? (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    paddingTop: 8,
+                    borderTopWidth: 1,
+                    borderTopColor: theme.borderSubtle,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontFamily: RN_FONTS.body,
+                      fontSize: 11,
+                      fontWeight: '700',
+                      color: member.logoutRequested
+                        ? theme.amberText
+                        : member.logoutAllowed
+                          ? theme.successText
+                          : theme.textMuted,
+                    }}
+                  >
+                    {member.logoutRequested
+                      ? 'Logout Requested'
+                      : member.logoutAllowed
+                        ? 'Logout Allowed'
+                        : 'Device Locked'}
+                  </Text>
+                  <RNButton
+                    theme={theme}
+                    variant={member.logoutAllowed ? 'secondary' : 'primary'}
+                    compact
+                    label={member.logoutAllowed ? 'Lock Session' : 'Allow Logout'}
+                    onPress={() =>
+                      onSetLogoutPermission(member.uid, !member.logoutAllowed)
+                    }
+                  />
+                </View>
               ) : null}
             </RNCard>
           );

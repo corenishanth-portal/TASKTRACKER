@@ -143,6 +143,11 @@ function TaskTrackAppContent({ store }: { store: ReturnType<typeof useTaskTrackS
               setEnteredWorkspace(true);
               return user;
             }}
+            onEmailSignIn={async (email, password) => {
+              const user = await store.handleEmailSignIn(email, password);
+              setEnteredWorkspace(true);
+              return user;
+            }}
             onToggleLanguage={store.toggleLanguage}
           />
         </View>
@@ -166,8 +171,9 @@ function TaskTrackAppContent({ store }: { store: ReturnType<typeof useTaskTrackS
             onOpenCreateWork={openCreateWork}
             onSwitchUser={store.switchDemoUser}
             onSignOutToSplash={() => {
-              void store.handleGoogleSignOut();
-              setEnteredWorkspace(false);
+              void store.attemptLogout().then((res) => {
+                if (res.allowed) setEnteredWorkspace(false);
+              });
             }}
           >
             {errorBanner}
@@ -225,6 +231,7 @@ function TaskTrackAppContent({ store }: { store: ReturnType<typeof useTaskTrackS
                 onDeleteMember={store.deleteTeamMember}
                 onUpdateMember={store.updateTeamMember}
                 onChangeNextImportantLead={store.setNextImportantLead}
+                onSetLogoutPermission={store.setLogoutPermission}
               />
             ) : null}
 

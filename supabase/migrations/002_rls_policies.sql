@@ -31,7 +31,7 @@ as $$
     select 1
     from public.profiles
     where (auth_id = auth.uid() or uid = auth.uid()::text)
-      and (role = 'admin' or lower(email) = 'nishanthv041@gmail.com')
+      and (role = 'admin' or lower(email) = 'corenishanth@gmail.com')
   );
 $$;
 

@@ -32,6 +32,7 @@ import { DESKTOP_CARD_SHADOW, RN_FONTS, useAppTheme } from '../theme/rnTheme';
 import { BellRingButton } from './MotionPrimitives';
 import { FlameEmberIcon } from './FireMotion';
 import { RNButton, RNInput, RNSelect } from './RNPrimitives';
+import { UserPhotoAvatar } from './UserPhotoAvatar';
 
 export type NavTabKey =
   | 'dashboard'
@@ -298,6 +299,7 @@ export function LayoutShell({
                 sidebarCollapsed && { justifyContent: 'center', paddingHorizontal: 6 },
               ]}
             >
+              <UserPhotoAvatar user={currentUser} size={34} />
               {!sidebarCollapsed ? (
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text numberOfLines={1} style={[styles.profileName, { color: theme.textPrimary }]}>

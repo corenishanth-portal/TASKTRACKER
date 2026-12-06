@@ -1,7 +1,7 @@
 import { UserProfile } from '../types/domain';
 import { clampStr, executeResilientSupabase } from './supabase';
 
-const SUPERADMIN_EMAIL = 'nishanthv041@gmail.com';
+const SUPERADMIN_EMAIL = 'corenishanth@gmail.com';
 
 interface ProfileRow {
   uid: string;
@@ -16,6 +16,10 @@ interface ProfileRow {
   is_next_important_lead?: boolean;
   lead_id?: string | null;
   department?: string | null;
+  avatar_url?: string | null;
+  logout_allowed?: boolean;
+  logout_requested?: boolean;
+  logout_requested_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -33,6 +37,10 @@ function rowToProfile(row: ProfileRow): UserProfile {
     isNextImportantLead: Boolean(row.is_next_important_lead),
     leadId: row.lead_id || undefined,
     department: row.department || undefined,
+    avatarUrl: row.avatar_url || undefined,
+    logoutAllowed: Boolean(row.logout_allowed),
+    logoutRequested: Boolean(row.logout_requested),
+    logoutRequestedAt: row.logout_requested_at || undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -43,7 +51,7 @@ export async function fetchTeamProfiles(): Promise<UserProfile[]> {
     'profiles:list',
     async (client) => {
       const { data, error } = await client
-        .from('profiles')
+        .from('user')
         .select('*')
         .order('created_at', { ascending: true });
       if (error) throw error;
@@ -76,6 +84,10 @@ export async function syncUserProfile(profile: UserProfile): Promise<void> {
         staff_status: profile.staffStatus,
         staff_category: resolvedCategory,
         department: clampStr(profile.department, 80),
+        avatar_url: profile.avatarUrl || '',
+        logout_allowed: Boolean(profile.logoutAllowed),
+        logout_requested: Boolean(profile.logoutRequested),
+        logout_requested_at: profile.logoutRequestedAt || null,
       };
 
       if (user?.id && user.id === targetUid) {
@@ -86,14 +98,18 @@ export async function syncUserProfile(profile: UserProfile): Promise<void> {
         payload.role = profile.role;
         payload.is_next_important_lead = Boolean(profile.isNextImportantLead);
         payload.lead_id = clampStr(profile.leadId, 128);
+      } else if (profile.role !== 'admin') {
+        payload.role = profile.role;
+        payload.is_next_important_lead = Boolean(profile.isNextImportantLead);
+        payload.lead_id = clampStr(profile.leadId, 128);
       }
 
       const { error } = await client
-        .from('profiles')
+        .from('user')
         .upsert(payload, { onConflict: 'uid' });
       if (error) throw error;
     },
-    `profiles/${targetUid}`,
+    `user/${targetUid}`,
   );
 }
 
@@ -102,9 +118,9 @@ export async function deleteUserProfile(uid: string): Promise<void> {
   await executeResilientSupabase(
     `user:delete:${targetUid}`,
     async (client) => {
-      const { error } = await client.from('profiles').delete().eq('uid', targetUid);
+      const { error } = await client.from('user').delete().eq('uid', targetUid);
       if (error) throw error;
     },
-    `profiles/${targetUid}`,
+    `user/${targetUid}`,
   );
 }

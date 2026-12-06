@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AuthUser,
   onAuthStateChanged,
+  signInWithEmail,
   signInWithGoogle,
   signOutSupabase,
 } from '../services/authService';
@@ -29,8 +30,12 @@ import {
   SEED_USERS,
   SEED_WORKS,
 } from '../data/seedData';
-import { testConnection } from '../services/supabase';
-import { deleteUserProfile, syncUserProfile } from '../services/staffService';
+import { isSupabaseConfigured, testConnection } from '../services/supabase';
+import {
+  deleteUserProfile,
+  fetchTeamProfiles,
+  syncUserProfile,
+} from '../services/staffService';
 import {
   deleteActivity as deleteActivityInDb,
   deleteNotification as deleteNotificationInDb,
@@ -415,82 +420,115 @@ export function useTaskTrackStore() {
     setState((prev) => ({ ...prev, activeDemoUid: uid }));
   }, []);
 
+  const reconcileSignedInUser = useCallback(
+    async (user: AuthUser): Promise<UserProfile> => {
+      const cleanEmail = (user.email || '').toLowerCase();
+      let remoteUsers = state.users;
+      if (isSupabaseConfigured) {
+        try {
+          const fetched = await fetchTeamProfiles();
+          if (fetched.length > 0) remoteUsers = fetched;
+        } catch {
+          // Offline fallback
+        }
+      }
+
+      const matched = remoteUsers.find(
+        (u) => u.email.toLowerCase() === cleanEmail,
+      );
+      const isSoleSuperadmin = cleanEmail === 'corenishanth@gmail.com';
+
+      if (!isSoleSuperadmin && !matched) {
+        await signOutSupabase().catch(() => undefined);
+        throw new Error(
+          'Access denied: Your email must be added by Superadmin (corenishanth@gmail.com) or an Admin in the "user" table first.',
+        );
+      }
+
+      const now = new Date().toISOString();
+      const profile: UserProfile = matched
+        ? {
+            ...matched,
+            uid: user.uid,
+            name: matched.name || user.displayName || 'Team Member',
+            email: cleanEmail || matched.email,
+            role: isSoleSuperadmin ? 'admin' : matched.role,
+            updatedAt: now,
+          }
+        : {
+            uid: user.uid,
+            name: user.displayName || 'Nishanth V',
+            email: cleanEmail,
+            phone: '+91 98400 11001',
+            role: 'admin',
+            staffStatus: 'active',
+            staffCategory: 'non_teaching',
+            department: 'School Campus HQ',
+            createdAt: now,
+            updatedAt: now,
+          };
+
+      if (!matched) {
+        setState((prev) => ({
+          ...prev,
+          users: [...prev.users, profile],
+          activeDemoUid: profile.uid,
+        }));
+      } else if (matched.uid !== user.uid) {
+        const oldUid = matched.uid;
+        const remapUid = (id?: string) => (id === oldUid ? user.uid : id);
+        setState((prev) => ({
+          ...prev,
+          users: prev.users.map((u) =>
+            u.uid === oldUid ? profile : { ...u, leadId: remapUid(u.leadId) },
+          ),
+          works: prev.works.map((w) => ({
+            ...w,
+            createdBy: remapUid(w.createdBy) || w.createdBy,
+            leadId: remapUid(w.leadId) || w.leadId,
+            staffIds: w.staffIds.map((id) => (id === oldUid ? user.uid : id)),
+            steps: w.steps.map((s) => ({
+              ...s,
+              inchargeId: remapUid(s.inchargeId),
+            })),
+          })),
+          messages: prev.messages.map((m) => ({
+            ...m,
+            senderId: remapUid(m.senderId) || m.senderId,
+            recipientId: remapUid(m.recipientId),
+          })),
+          notifications: prev.notifications.map((n) => ({
+            ...n,
+            userId: remapUid(n.userId) || n.userId,
+          })),
+          activities: prev.activities.map((a) => ({
+            ...a,
+            actorId: remapUid(a.actorId) || a.actorId,
+          })),
+          activeDemoUid: user.uid,
+        }));
+      } else {
+        setState((prev) => ({ ...prev, activeDemoUid: matched.uid }));
+      }
+
+      await syncUserProfile(profile).catch(reportSyncError);
+      return profile;
+    },
+    [state.users, reportSyncError],
+  );
+
   const handleGoogleSignIn = useCallback(async () => {
     const user = await signInWithGoogle();
-    const cleanEmail = (user.email || '').toLowerCase();
-    const matched = state.users.find((u) => u.email.toLowerCase() === cleanEmail);
-    const now = new Date().toISOString();
+    return reconcileSignedInUser(user);
+  }, [reconcileSignedInUser]);
 
-    const profile: UserProfile = matched
-      ? {
-          ...matched,
-          uid: user.uid,
-          name: matched.name || user.displayName || 'Team Member',
-          email: cleanEmail || matched.email,
-          role: cleanEmail === 'nishanthv041@gmail.com' ? 'admin' : matched.role,
-          updatedAt: now,
-        }
-      : {
-          uid: user.uid,
-          name: user.displayName || 'Team Member',
-          email: cleanEmail,
-          phone: '+91 98400 00000',
-          role: cleanEmail === 'nishanthv041@gmail.com' ? 'admin' : 'staff',
-          staffStatus: 'active',
-          staffCategory: 'non_teaching',
-          department: 'School Campus',
-          createdAt: now,
-          updatedAt: now,
-        };
-
-    if (!matched) {
-      setState((prev) => ({
-        ...prev,
-        users: [...prev.users, profile],
-        activeDemoUid: profile.uid,
-      }));
-    } else if (matched.uid !== user.uid) {
-      const oldUid = matched.uid;
-      const remapUid = (id?: string) => (id === oldUid ? user.uid : id);
-      setState((prev) => ({
-        ...prev,
-        users: prev.users.map((u) =>
-          u.uid === oldUid
-            ? profile
-            : { ...u, leadId: remapUid(u.leadId) },
-        ),
-        works: prev.works.map((w) => ({
-          ...w,
-          createdBy: remapUid(w.createdBy) || w.createdBy,
-          leadId: remapUid(w.leadId) || w.leadId,
-          staffIds: w.staffIds.map((id) => (id === oldUid ? user.uid : id)),
-          steps: w.steps.map((s) => ({
-            ...s,
-            inchargeId: remapUid(s.inchargeId),
-          })),
-        })),
-        messages: prev.messages.map((m) => ({
-          ...m,
-          senderId: remapUid(m.senderId) || m.senderId,
-          recipientId: remapUid(m.recipientId),
-        })),
-        notifications: prev.notifications.map((n) => ({
-          ...n,
-          userId: remapUid(n.userId) || n.userId,
-        })),
-        activities: prev.activities.map((a) => ({
-          ...a,
-          actorId: remapUid(a.actorId) || a.actorId,
-        })),
-        activeDemoUid: user.uid,
-      }));
-    } else {
-      setState((prev) => ({ ...prev, activeDemoUid: matched.uid }));
-    }
-
-    await syncUserProfile(profile).catch(reportSyncError);
-    return profile;
-  }, [state.users, reportSyncError]);
+  const handleEmailSignIn = useCallback(
+    async (email: string, password: string) => {
+      const user = await signInWithEmail(email, password);
+      return reconcileSignedInUser(user);
+    },
+    [reconcileSignedInUser],
+  );
 
   const handleGoogleSignOut = useCallback(async () => {
     await signOutSupabase();
@@ -531,6 +569,7 @@ export function useTaskTrackStore() {
       staffCategory?: StaffCategory;
       department?: string;
       leadId?: string;
+      avatarUrl?: string;
       isNextImportantLead?: boolean;
     }): { ok: boolean; member?: UserProfile; error?: string } => {
       const cleanName = input.name.trim();
@@ -541,6 +580,15 @@ export function useTaskTrackStore() {
         return {
           ok: false,
           error: 'Enter a valid Name, Phone Number, and Google Sign-In Mail ID.',
+        };
+      }
+      if (
+        input.role === 'admin' &&
+        currentUser.email.toLowerCase() !== 'corenishanth@gmail.com'
+      ) {
+        return {
+          ok: false,
+          error: 'Only Superadmin (corenishanth@gmail.com) can add Admin accounts.',
         };
       }
       if (hasDuplicateMemberEmail(state.users, cleanEmail)) {
@@ -563,6 +611,7 @@ export function useTaskTrackStore() {
         staffCategory: resolvedCategory,
         isNextImportantLead: makeLead,
         leadId: input.leadId,
+        avatarUrl: input.avatarUrl,
         department:
           input.department?.trim() ||
           (resolvedCategory === 'teaching' ? 'Primary & High Faculty' : 'Campus Utility & Maintenance'),
@@ -602,6 +651,7 @@ export function useTaskTrackStore() {
         staffCategory?: StaffCategory;
         department?: string;
         leadId?: string;
+        avatarUrl?: string;
         isNextImportantLead?: boolean;
       },
     ): { ok: boolean; error?: string } => {
@@ -708,7 +758,7 @@ export function useTaskTrackStore() {
     (uid: string) => {
       const target = state.users.find((u) => u.uid === uid);
       if (!target) return;
-      if (uid === 'admin_1' || target.email.toLowerCase() === 'nishanthv041@gmail.com') {
+      if (uid === 'admin_1' || target.email.toLowerCase() === 'corenishanth@gmail.com') {
         return;
       }
 
@@ -1549,6 +1599,112 @@ export function useTaskTrackStore() {
     });
   }, [state.language, state.theme]);
 
+  const attemptLogout = useCallback(async (): Promise<{
+    allowed: boolean;
+    message?: string;
+  }> => {
+    const isSoleSuperadmin =
+      currentUser.email.toLowerCase() === 'corenishanth@gmail.com';
+    const now = new Date().toISOString();
+
+    if (isSoleSuperadmin || currentUser.logoutAllowed) {
+      const resetProfile: UserProfile = {
+        ...currentUser,
+        logoutAllowed: false,
+        logoutRequested: false,
+        logoutRequestedAt: undefined,
+        updatedAt: now,
+      };
+      setState((prev) => ({
+        ...prev,
+        users: prev.users.map((u) =>
+          u.uid === currentUser.uid ? resetProfile : u,
+        ),
+      }));
+      if (authUser) {
+        await syncUserProfile(resetProfile).catch(reportSyncError);
+      }
+      await signOutSupabase();
+      return { allowed: true };
+    }
+
+    const requestedProfile: UserProfile = {
+      ...currentUser,
+      logoutRequested: true,
+      logoutRequestedAt: now,
+      updatedAt: now,
+    };
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.uid === currentUser.uid ? requestedProfile : u,
+      ),
+    }));
+    if (authUser) {
+      void syncUserProfile(requestedProfile).catch(reportSyncError);
+    }
+
+    const admins = state.users.filter((u) => u.role === 'admin');
+    admins.forEach((admin) => {
+      emitNotification(
+        admin.uid,
+        'manual_reminder',
+        `Logout Request: ${currentUser.name}`,
+        `${currentUser.name} (${currentUser.email}) requested permission to log out from their device.`,
+      );
+    });
+    appendActivity(
+      'logout_requested',
+      `${currentUser.name} requested Admin/Superadmin permission to log out`,
+    );
+    const msg =
+      'Logout locked on this device. Request sent to Admin / Superadmin for approval.';
+    setApiError(msg);
+    return { allowed: false, message: msg };
+  }, [currentUser, authUser, state.users, emitNotification, appendActivity, reportSyncError]);
+
+  const setLogoutPermission = useCallback(
+    (uid: string, allowed: boolean) => {
+      const target = state.users.find((u) => u.uid === uid);
+      if (!target) return;
+      if (target.email.toLowerCase() === 'corenishanth@gmail.com') return;
+      const isCallerSuperadmin =
+        currentUser.email.toLowerCase() === 'corenishanth@gmail.com';
+      if (target.role === 'admin' && !isCallerSuperadmin) return;
+
+      const now = new Date().toISOString();
+      const updatedProfile: UserProfile = {
+        ...target,
+        logoutAllowed: allowed,
+        logoutRequested: allowed ? false : target.logoutRequested,
+        updatedAt: now,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        users: prev.users.map((u) => (u.uid === uid ? updatedProfile : u)),
+      }));
+
+      if (authUser) {
+        void syncUserProfile(updatedProfile).catch(reportSyncError);
+      }
+
+      emitNotification(
+        uid,
+        'manual_reminder',
+        allowed ? 'Logout Approved' : 'Device Session Locked',
+        allowed
+          ? 'Admin/Superadmin approved your logout request. You can now log out.'
+          : 'Admin/Superadmin locked logout on your device.',
+      );
+      appendActivity(
+        allowed ? 'logout_allowed' : 'logout_locked',
+        `${allowed ? 'Allowed' : 'Locked'} device logout for ${target.name}`,
+      );
+    },
+    [state.users, currentUser.email, authUser, emitNotification, appendActivity, reportSyncError],
+  );
+
   return {
     state,
     authReady,
@@ -1562,7 +1718,10 @@ export function useTaskTrackStore() {
     dismissApiError,
     switchDemoUser,
     handleGoogleSignIn,
+    handleEmailSignIn,
     handleGoogleSignOut,
+    attemptLogout,
+    setLogoutPermission,
     toggleTheme,
     toggleLanguage,
     setDomainPreset,

@@ -41,6 +41,10 @@ export interface UserProfile {
   isNextImportantLead?: boolean;
   leadId?: string;
   department?: string;
+  avatarUrl?: string;
+  logoutAllowed?: boolean;
+  logoutRequested?: boolean;
+  logoutRequestedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
