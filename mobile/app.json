@@ -16,6 +16,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.tasktrack.app",
       "infoPlist": {
+        "UIBackgroundModes": ["remote-notification"],
         "NSCameraUsageDescription": "TaskTrack uses your camera to capture work proof photos and profile avatars.",
         "NSPhotoLibraryUsageDescription": "TaskTrack accesses your photo library to upload profile pictures and work attachments."
       }
@@ -31,6 +32,8 @@
       "permissions": [
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.VIBRATE",
+        "android.permission.WAKE_LOCK",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.CAMERA"
       ],
       "predictiveBackGestureEnabled": false

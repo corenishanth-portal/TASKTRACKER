@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Alert,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,10 +10,15 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { LogOut, RefreshCw } from 'lucide-react-native';
+import { Bell, LogOut, RefreshCw } from 'lucide-react-native';
 import { AppBadge, AppButton, AppCard } from '../components/UIPrimitives';
 import { DOMAIN_PRESETS } from '../config/domains';
 import { TRANSLATIONS } from '../config/i18n';
+import {
+  registerForPushNotificationsAsync,
+  savePushTokenToSupabase,
+  sendTestSystemNotification,
+} from '../services/notificationService';
 import { isSupabaseConfigured } from '../services/supabase';
 import { useTaskTrackStore } from '../store/useTaskTrackStore';
 import { useAppTheme } from '../theme/theme';
@@ -231,6 +237,55 @@ export function SettingsScreen() {
                 updateNotificationSettings({ endTimeAlarmEnabled: v })
               }
               trackColor={{ true: theme.accent, false: theme.border }}
+            />
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+            {pushPermissionStatus !== 'granted' ? (
+              <AppButton
+                title="Enable System Alerts"
+                size="sm"
+                onPress={() =>
+                  void registerForPushNotificationsAsync().then((res) => {
+                    useTaskTrackStore.setState({
+                      expoPushToken: res.token,
+                      pushPermissionStatus: res.permissionStatus,
+                    });
+                    if (res.token && currentUser?.uid) {
+                      void savePushTokenToSupabase(currentUser.uid, res.token);
+                    }
+                    if (res.permissionStatus === 'denied') {
+                      Alert.alert(
+                        'Permission Required',
+                        'Open device settings to allow TaskTrack lock-screen notifications.',
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Open Settings',
+                            onPress: () => void Linking.openSettings(),
+                          },
+                        ],
+                      );
+                    }
+                  })
+                }
+                icon={<Bell size={14} color="#FFFFFF" />}
+                style={{ flex: 1 }}
+              />
+            ) : null}
+            <AppButton
+              title="Test System Alert"
+              size="sm"
+              variant="secondary"
+              onPress={() =>
+                void sendTestSystemNotification().catch((err) =>
+                  Alert.alert(
+                    'Notification Error',
+                    err instanceof Error ? err.message : String(err),
+                  ),
+                )
+              }
+              icon={<Bell size={14} color={theme.textPrimary} />}
+              style={{ flex: 1 }}
             />
           </View>
         </AppCard>

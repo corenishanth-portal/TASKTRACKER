@@ -40,21 +40,45 @@ export function isWithinQuietHours(
   return currentMins >= startMins || currentMins <= endMins;
 }
 
+export async function setupAndroidNotificationChannels(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  await Notifications.setNotificationChannelAsync('tasktrack-default', {
+    name: 'TaskTrack Reminders & Updates',
+    importance: Notifications.AndroidImportance.HIGH,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+    vibrationPattern: [0, 350, 150, 350],
+    lightColor: '#EA580C',
+    enableLights: true,
+    enableVibrate: true,
+    sound: 'default',
+  }).catch(() => undefined);
+
+  await Notifications.setNotificationChannelAsync('tasktrack-urgent', {
+    name: 'TaskTrack Urgent & Lock-Screen Alarms',
+    importance: Notifications.AndroidImportance.MAX,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+    vibrationPattern: [0, 500, 150, 500, 150, 700],
+    lightColor: '#EA580C',
+    enableLights: true,
+    enableVibrate: true,
+    bypassDnd: true,
+    sound: 'default',
+  }).catch(() => undefined);
+}
+
 export async function registerForPushNotificationsAsync(): Promise<PushRegistrationResult> {
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('tasktrack-default', {
-      name: 'TaskTrack Reminders & Alerts',
-      importance: Notifications.AndroidImportance.HIGH,
-      vibrationPattern: [0, 350, 150, 350],
-      lightColor: '#EA580C',
-      sound: 'default',
-    });
-  }
+  await setupAndroidNotificationChannels();
 
   const { status: existingStatus } = await Notifications.getPermissionsAsync();
   let finalStatus = existingStatus;
   if (existingStatus !== 'granted') {
-    const { status } = await Notifications.requestPermissionsAsync();
+    const { status } = await Notifications.requestPermissionsAsync({
+      ios: {
+        allowAlert: true,
+        allowBadge: true,
+        allowSound: true,
+      },
+    });
     finalStatus = status;
   }
 
@@ -174,6 +198,20 @@ export function subscribeToNotificationTapNavigation(
   return () => sub.remove();
 }
 
+export async function sendTestSystemNotification(): Promise<void> {
+  await setupAndroidNotificationChannels();
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: 'TaskTrack System Notification Active',
+      body: 'Lock-screen and heads-up alerts are enabled and working.',
+      sound: 'default',
+      priority: Notifications.AndroidNotificationPriority.MAX,
+      ...(Platform.OS === 'android' ? { channelId: 'tasktrack-urgent' } : {}),
+    },
+    trigger: null,
+  });
+}
+
 export async function dispatchGentleNotification(
   settings: NotificationSettings,
   title: string,
@@ -183,7 +221,14 @@ export async function dispatchGentleNotification(
   if (isWithinQuietHours(settings)) return;
   if (settings.browserPushEnabled) {
     await Notifications.scheduleNotificationAsync({
-      content: { title, body, sound: false, data: data || {} },
+      content: {
+        title,
+        body,
+        sound: 'default',
+        priority: Notifications.AndroidNotificationPriority.HIGH,
+        ...(Platform.OS === 'android' ? { channelId: 'tasktrack-default' } : {}),
+        data: data || {},
+      },
       trigger: null,
     }).catch(() => undefined);
   }
@@ -203,7 +248,14 @@ export async function dispatchStrongVibrationReminder(
   }
   if (settings.browserPushEnabled) {
     await Notifications.scheduleNotificationAsync({
-      content: { title, body, sound: true, data: data || {} },
+      content: {
+        title,
+        body,
+        sound: 'default',
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        ...(Platform.OS === 'android' ? { channelId: 'tasktrack-urgent' } : {}),
+        data: data || {},
+      },
       trigger: null,
     }).catch(() => undefined);
   }
@@ -223,7 +275,14 @@ export async function dispatchEndTimeAlarm(
   }
   if (settings.endTimeAlarmEnabled) {
     await Notifications.scheduleNotificationAsync({
-      content: { title, body, sound: true, data: data || {} },
+      content: {
+        title,
+        body,
+        sound: 'default',
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        ...(Platform.OS === 'android' ? { channelId: 'tasktrack-urgent' } : {}),
+        data: data || {},
+      },
       trigger: null,
     }).catch(() => undefined);
   }

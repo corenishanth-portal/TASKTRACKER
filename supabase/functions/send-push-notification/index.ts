@@ -76,7 +76,11 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 3. Send to Expo Push API
+    // 3. Send to Expo Push API with lock-screen & high-priority channel support
+    const isUrgent =
+      payload.category === 'end_alarm' ||
+      payload.category === 'problem_reported' ||
+      payload.category === 'work_assigned';
     const messages = tokens.map((t) => ({
       to: t.expo_push_token,
       sound: 'default',
@@ -84,7 +88,8 @@ Deno.serve(async (req: Request) => {
       body: payload.body,
       data: payload.data || {},
       priority: 'high',
-      channelId: 'tasktrack-default',
+      channelId: isUrgent ? 'tasktrack-urgent' : 'tasktrack-default',
+      interruptionLevel: isUrgent ? 'time-sensitive' : 'active',
     }));
 
     const headers: Record<string, string> = {

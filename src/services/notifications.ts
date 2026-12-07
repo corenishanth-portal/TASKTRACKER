@@ -92,6 +92,59 @@ export async function requestBrowserPushPermission(): Promise<NotificationPermis
   return Notification.requestPermission();
 }
 
+function showSystemBrowserNotification(
+  title: string,
+  body: string,
+  options: { tag: string; silent?: boolean; vibrate?: number[]; requireInteraction?: boolean },
+): void {
+  if (
+    typeof window === 'undefined' ||
+    !('Notification' in window) ||
+    Notification.permission !== 'granted'
+  ) {
+    return;
+  }
+
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    void navigator.serviceWorker.ready
+      .then((reg) =>
+        reg.showNotification(title, {
+          body,
+          icon: '/assets/tasktrack-icon-192.png',
+          badge: '/assets/tasktrack-icon-192.png',
+          tag: options.tag,
+          silent: Boolean(options.silent),
+          requireInteraction: Boolean(options.requireInteraction),
+          ...(options.vibrate ? { vibrate: options.vibrate } : {}),
+        }),
+      )
+      .catch(() => {
+        try {
+          new Notification(title, {
+            body,
+            icon: '/assets/tasktrack-icon-192.png',
+            silent: Boolean(options.silent),
+            tag: options.tag,
+          });
+        } catch {
+          // Ignore restricted environments
+        }
+      });
+    return;
+  }
+
+  try {
+    new Notification(title, {
+      body,
+      icon: '/assets/tasktrack-icon-192.png',
+      silent: Boolean(options.silent),
+      tag: options.tag,
+    });
+  } catch {
+    // Ignore restricted environments
+  }
+}
+
 export function dispatchGentleNotification(
   settings: NotificationSettings,
   title: string,
@@ -102,21 +155,12 @@ export function dispatchGentleNotification(
   if (options?.vibrate && settings.strongVibrationEnabled) {
     triggerStrongVibration(STRONG_REMINDER_VIBRATION);
   }
-  if (
-    settings.browserPushEnabled &&
-    typeof window !== 'undefined' &&
-    'Notification' in window &&
-    Notification.permission === 'granted'
-  ) {
-    try {
-      new Notification(title, {
-        body,
-        silent: true,
-        tag: 'tasktrack-auto-step',
-      });
-    } catch {
-      // Ignore environments requiring service-worker-only Notification dispatch
-    }
+  if (settings.browserPushEnabled) {
+    showSystemBrowserNotification(title, body, {
+      tag: 'tasktrack-auto-step',
+      silent: true,
+      vibrate: options?.vibrate ? STRONG_REMINDER_VIBRATION : undefined,
+    });
   }
 }
 
@@ -129,21 +173,13 @@ export function dispatchStrongVibrationReminder(
   if (settings.strongVibrationEnabled) {
     triggerStrongVibration(STRONG_REMINDER_VIBRATION);
   }
-  if (
-    settings.browserPushEnabled &&
-    typeof window !== 'undefined' &&
-    'Notification' in window &&
-    Notification.permission === 'granted'
-  ) {
-    try {
-      new Notification(title, {
-        body,
-        silent: true,
-        tag: 'tasktrack-gentle-vibrate',
-      });
-    } catch {
-      // Ignore SW-only Notification errors
-    }
+  if (settings.browserPushEnabled) {
+    showSystemBrowserNotification(title, body, {
+      tag: 'tasktrack-gentle-vibrate',
+      silent: false,
+      vibrate: STRONG_REMINDER_VIBRATION,
+      requireInteraction: true,
+    });
   }
 }
 
