@@ -10,10 +10,17 @@ export type WorkScheduleType = 'instant' | 'everyday' | 'upcoming';
 
 export type NotificationType =
   | 'work_assigned'
+  | 'task_accepted'
   | 'step_reminder'
   | 'auto_nudge'
   | 'work_started'
+  | 'task_progress'
   | 'work_completed'
+  | 'evidence_submitted'
+  | 'extension_requested'
+  | 'task_reopened'
+  | 'admin_message'
+  | 'deadline_reminder'
   | 'problem_reported'
   | 'lead_promoted'
   | 'end_alarm'
@@ -116,12 +123,25 @@ export interface NotificationItem {
   id: string;
   orgId?: string;
   userId: string;
+  senderId?: string;
   type: NotificationType;
   title: string;
   body: string;
   workId?: string;
+  taskTitle?: string;
   read: boolean;
+  readAt?: string;
   createdAt: string;
+}
+
+export interface NotificationCategoryPreferences {
+  taskAssignment: boolean;
+  taskUpdates: boolean;
+  taskCompletion: boolean;
+  deadlineReminders: boolean;
+  adminMessages: boolean;
+  pushNotifications: boolean;
+  inAppNotifications: boolean;
 }
 
 export interface ActivityLog {

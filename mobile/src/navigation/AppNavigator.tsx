@@ -1,6 +1,7 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import {
+  createNavigationContainerRef,
   DarkTheme,
   DefaultTheme,
   NavigationContainer,
@@ -24,6 +25,8 @@ import { WorkDetailScreen } from '../screens/WorkDetailScreen';
 import { WorkTrackerScreen } from '../screens/WorkTrackerScreen';
 import { useTaskTrackStore } from '../store/useTaskTrackStore';
 import { useAppTheme } from '../theme/theme';
+
+export const navigationRef = createNavigationContainerRef<any>();
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -131,7 +134,7 @@ export function AppNavigator() {
         };
 
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer ref={navigationRef} theme={navTheme}>
       {!enteredWorkspace ? (
         <Stack.Navigator screenOptions={{ headerShown: false }}>
           <Stack.Screen name="SplashAuth" component={SplashAuthScreen} />

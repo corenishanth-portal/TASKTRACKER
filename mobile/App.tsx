@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AlertTriangle, X } from 'lucide-react-native';
-import { AppNavigator } from './src/navigation/AppNavigator';
+import { AppNavigator, navigationRef } from './src/navigation/AppNavigator';
+import { subscribeToNotificationTapNavigation } from './src/services/notificationService';
 import { useTaskTrackStore } from './src/store/useTaskTrackStore';
 import { AppThemeProvider, useAppTheme } from './src/theme/theme';
 
@@ -48,7 +49,20 @@ export default function App() {
 
   useEffect(() => {
     const cleanup = initializeApp();
-    return cleanup;
+    const unsubTap = subscribeToNotificationTapNavigation(
+      (workId, notificationId) => {
+        if (notificationId) {
+          useTaskTrackStore.getState().markNotificationRead(notificationId);
+        }
+        if (navigationRef.isReady()) {
+          navigationRef.navigate('WorkDetail', { workId });
+        }
+      },
+    );
+    return () => {
+      cleanup();
+      unsubTap();
+    };
   }, [initializeApp]);
 
   return (

@@ -45,7 +45,12 @@ export function WorkDetailScreen() {
   const messages = useTaskTrackStore((s) => s.messages);
   const activeDemoUid = useTaskTrackStore((s) => s.activeDemoUid);
   const startWork = useTaskTrackStore((s) => s.startWork);
+  const acceptWork = useTaskTrackStore((s) => s.acceptWork);
   const completeWork = useTaskTrackStore((s) => s.completeWork);
+  const reopenWork = useTaskTrackStore((s) => s.reopenWork);
+  const requestDeadlineExtension = useTaskTrackStore(
+    (s) => s.requestDeadlineExtension,
+  );
   const deleteWork = useTaskTrackStore((s) => s.deleteWork);
   const toggleWorkStep = useTaskTrackStore((s) => s.toggleWorkStep);
   const sendManualReminder = useTaskTrackStore((s) => s.sendManualReminder);
@@ -138,18 +143,53 @@ export function WorkDetailScreen() {
 
         <View style={styles.actionsRow}>
           {work.status === 'pending' ? (
-            <AppButton
-              title="Start Work"
-              onPress={() => startWork(work.id)}
-              icon={<Play size={15} color="#FFFFFF" />}
-              style={{ flex: 1 }}
-            />
+            <>
+              <AppButton
+                title="Accept"
+                variant="secondary"
+                onPress={() => {
+                  acceptWork(work.id);
+                  Alert.alert('Accepted', 'Admin & Lead have been notified.');
+                }}
+              />
+              <AppButton
+                title="Start Work"
+                onPress={() => startWork(work.id)}
+                icon={<Play size={15} color="#FFFFFF" />}
+                style={{ flex: 1 }}
+              />
+            </>
           ) : null}
           {work.status === 'ongoing' ? (
+            <>
+              <AppButton
+                title="Complete Work"
+                onPress={() => completeWork(work.id)}
+                icon={<CheckCircle2 size={15} color="#FFFFFF" />}
+                style={{ flex: 1 }}
+              />
+              <AppButton
+                title="+2h Time"
+                variant="secondary"
+                onPress={() => {
+                  requestDeadlineExtension(
+                    work.id,
+                    2,
+                    'Requested additional 2 hours on site.',
+                  );
+                  Alert.alert(
+                    'Extension Requested',
+                    'Admin & Lead have been notified.',
+                  );
+                }}
+              />
+            </>
+          ) : null}
+          {work.status === 'completed' && canManage ? (
             <AppButton
-              title="Complete Work"
-              onPress={() => completeWork(work.id)}
-              icon={<CheckCircle2 size={15} color="#FFFFFF" />}
+              title="Reopen Work"
+              variant="secondary"
+              onPress={() => reopenWork(work.id, 'Reopened for review')}
               style={{ flex: 1 }}
             />
           ) : null}

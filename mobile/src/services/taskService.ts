@@ -1,5 +1,6 @@
 import {
   ActivityLog,
+  NotificationCategoryPreferences,
   NotificationItem,
   WorkAttachment,
   WorkItem,
@@ -55,11 +56,19 @@ interface NotificationRow {
   id: string;
   org_id?: string;
   user_id: string;
+  recipient_user_id?: string | null;
+  sender_user_id?: string | null;
   type: NotificationItem['type'];
+  notification_type?: NotificationItem['type'] | null;
   title: string;
   body: string;
+  message?: string | null;
   work_id?: string | null;
+  task_id?: string | null;
+  task_title?: string | null;
   read: boolean;
+  is_read?: boolean | null;
+  read_at?: string | null;
   created_at: string;
 }
 
@@ -125,12 +134,15 @@ export function rowToNotification(row: NotificationRow): NotificationItem {
   return {
     id: row.id,
     orgId: row.org_id || 'default_org',
-    userId: row.user_id,
-    type: row.type,
+    userId: row.recipient_user_id || row.user_id,
+    senderId: row.sender_user_id || undefined,
+    type: row.notification_type || row.type,
     title: row.title,
-    body: row.body,
-    workId: row.work_id || undefined,
-    read: Boolean(row.read),
+    body: row.message || row.body,
+    workId: row.task_id || row.work_id || undefined,
+    taskTitle: row.task_title || undefined,
+    read: Boolean(row.is_read ?? row.read),
+    readAt: row.read_at || undefined,
     createdAt: row.created_at,
   };
 }
@@ -376,17 +388,116 @@ export async function saveNotification(notif: NotificationItem): Promise<void> {
           id: notifId,
           org_id: clampStr(notif.orgId, 64) || 'default_org',
           user_id: clampStr(notif.userId, 128),
+          recipient_user_id: clampStr(notif.userId, 128),
+          sender_user_id: clampStr(notif.senderId, 128),
           type: notif.type,
+          notification_type: notif.type,
           title: clampStr(notif.title, 140),
           body: clampStr(notif.body, 800),
+          message: clampStr(notif.body, 800),
           work_id: clampStr(notif.workId, 128),
+          task_id: notif.workId ? clampStr(notif.workId, 128) : null,
+          task_title: clampStr(notif.taskTitle, 160),
           read: Boolean(notif.read),
+          is_read: Boolean(notif.read),
+          read_at: notif.readAt || null,
         },
         { onConflict: 'id' },
       );
       if (error) throw error;
     },
     `notifications/${notifId}`,
+  );
+}
+
+export async function markNotificationReadInDb(
+  notificationId: string,
+  readAt: string,
+): Promise<void> {
+  const cleanId = clampStr(notificationId, 128);
+  await executeResilientSupabase(
+    `notif:read:${cleanId}`,
+    async (client) => {
+      const { error } = await client
+        .from('notifications')
+        .update({ read: true, is_read: true, read_at: readAt })
+        .eq('id', cleanId);
+      if (error) throw error;
+    },
+    `notifications/${cleanId}`,
+  );
+}
+
+export async function markAllNotificationsReadInDb(
+  ids: string[],
+  readAt: string,
+): Promise<void> {
+  if (ids.length === 0) return;
+  await executeResilientSupabase(
+    null,
+    async (client) => {
+      const { error } = await client
+        .from('notifications')
+        .update({ read: true, is_read: true, read_at: readAt })
+        .in('id', ids);
+      if (error) throw error;
+    },
+    'notifications/markAllRead',
+  );
+}
+
+export async function fetchNotificationPreferences(
+  userId: string,
+): Promise<NotificationCategoryPreferences | null> {
+  const cleanId = clampStr(userId, 128);
+  return executeResilientSupabase(
+    `notifPrefs:get:${cleanId}`,
+    async (client) => {
+      const { data, error } = await client
+        .from('notification_preferences')
+        .select('*')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      if (error || !data) return null;
+      return {
+        taskAssignment: Boolean(data.task_assignment),
+        taskUpdates: Boolean(data.task_updates),
+        taskCompletion: Boolean(data.task_completion),
+        deadlineReminders: Boolean(data.deadline_reminders),
+        adminMessages: Boolean(data.admin_messages),
+        pushNotifications: Boolean(data.push_notifications),
+        inAppNotifications: Boolean(data.in_app_notifications),
+      };
+    },
+    `notification_preferences/${cleanId}`,
+  );
+}
+
+export async function saveNotificationPreferences(
+  userId: string,
+  prefs: NotificationCategoryPreferences,
+): Promise<void> {
+  const cleanId = clampStr(userId, 128);
+  await executeResilientSupabase(
+    `notifPrefs:save:${cleanId}`,
+    async (client) => {
+      const { error } = await client.from('notification_preferences').upsert(
+        {
+          user_id: cleanId,
+          task_assignment: prefs.taskAssignment,
+          task_updates: prefs.taskUpdates,
+          task_completion: prefs.taskCompletion,
+          deadline_reminders: prefs.deadlineReminders,
+          admin_messages: prefs.adminMessages,
+          push_notifications: prefs.pushNotifications,
+          in_app_notifications: prefs.inAppNotifications,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id' },
+      );
+      if (error) throw error;
+    },
+    `notification_preferences/${cleanId}`,
   );
 }
 

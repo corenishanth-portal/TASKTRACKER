@@ -25,6 +25,8 @@ export function SettingsScreen() {
   const domainPreset = useTaskTrackStore((s) => s.domainPreset);
   const hoursPerDay = useTaskTrackStore((s) => s.hoursPerDay);
   const notificationSettings = useTaskTrackStore((s) => s.notificationSettings);
+  const categoryPreferences = useTaskTrackStore((s) => s.categoryPreferences);
+  const pushPermissionStatus = useTaskTrackStore((s) => s.pushPermissionStatus);
   const authUser = useTaskTrackStore((s) => s.authUser);
   const expoPushToken = useTaskTrackStore((s) => s.expoPushToken);
   const isSyncing = useTaskTrackStore((s) => s.isSyncing);
@@ -35,6 +37,9 @@ export function SettingsScreen() {
   const setHoursPerDay = useTaskTrackStore((s) => s.setHoursPerDay);
   const updateNotificationSettings = useTaskTrackStore(
     (s) => s.updateNotificationSettings,
+  );
+  const updateCategoryPreferences = useTaskTrackStore(
+    (s) => s.updateCategoryPreferences,
   );
   const refreshFromSupabase = useTaskTrackStore((s) => s.refreshFromSupabase);
   const attemptLogout = useTaskTrackStore((s) => s.attemptLogout);
@@ -173,21 +178,37 @@ export function SettingsScreen() {
         </AppCard>
 
         <AppCard style={styles.card}>
-          <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-            Notifications & Haptics
-          </Text>
           <View style={styles.rowBetween}>
-            <Text style={{ color: theme.textSecondary, fontSize: 14 }}>
-              Auto Step Reminders
+            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+              Notifications &amp; Preferences
             </Text>
-            <Switch
-              value={notificationSettings.autoRemindersEnabled}
-              onValueChange={(v) =>
-                updateNotificationSettings({ autoRemindersEnabled: v })
-              }
-              trackColor={{ true: theme.accent, false: theme.border }}
+            <AppBadge
+              label={`Push: ${pushPermissionStatus.toUpperCase()}`}
+              tone={pushPermissionStatus === 'granted' ? 'success' : 'amber'}
             />
           </View>
+          {(
+            [
+              ['taskAssignment', 'Task Assignment'],
+              ['taskUpdates', 'Task Updates'],
+              ['taskCompletion', 'Task Completion'],
+              ['deadlineReminders', 'Deadline Reminders'],
+              ['adminMessages', 'Admin Messages'],
+              ['pushNotifications', 'Push Notifications'],
+              ['inAppNotifications', 'In-App Notifications'],
+            ] as const
+          ).map(([key, label]) => (
+            <View key={key} style={styles.rowBetween}>
+              <Text style={{ color: theme.textSecondary, fontSize: 14 }}>
+                {label}
+              </Text>
+              <Switch
+                value={categoryPreferences[key]}
+                onValueChange={(v) => updateCategoryPreferences({ [key]: v })}
+                trackColor={{ true: theme.accent, false: theme.border }}
+              />
+            </View>
+          ))}
           <View style={styles.rowBetween}>
             <Text style={{ color: theme.textSecondary, fontSize: 14 }}>
               Strong Vibration / Haptics

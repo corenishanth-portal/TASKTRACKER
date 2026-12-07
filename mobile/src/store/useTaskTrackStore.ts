@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import {
+  DEFAULT_CATEGORY_PREFERENCES,
   DEFAULT_NOTIFICATION_SETTINGS,
   SEED_ACTIVITIES,
   SEED_MESSAGES,
@@ -18,10 +19,13 @@ import {
   signUpWithEmail,
 } from '../services/authService';
 import {
+  deactivatePushTokenInSupabase,
   dispatchEndTimeAlarm,
   dispatchGentleNotification,
   dispatchStrongVibrationReminder,
   registerForPushNotificationsAsync,
+  savePushTokenToSupabase,
+  sendServerPushNotification,
 } from '../services/notificationService';
 import {
   deleteUserProfile,
@@ -39,8 +43,12 @@ import {
   fetchAllMessages,
   fetchAllNotifications,
   fetchAllWorks,
+  fetchNotificationPreferences,
+  markAllNotificationsReadInDb,
+  markNotificationReadInDb,
   saveActivity as saveActivityInDb,
   saveNotification as saveNotificationInDb,
+  saveNotificationPreferences,
   saveWork as saveWorkInDb,
   saveWorkMessage as saveWorkMessageInDb,
   subscribeToRealtimeUpdates,
@@ -50,6 +58,7 @@ import {
   ActivityLog,
   AppLanguage,
   DomainPresetKey,
+  NotificationCategoryPreferences,
   NotificationItem,
   NotificationSettings,
   NotificationType,
@@ -120,6 +129,8 @@ interface TaskTrackStoreState {
   language: AppLanguage;
   theme: 'light' | 'dark';
   notificationSettings: NotificationSettings;
+  categoryPreferences: NotificationCategoryPreferences;
+  pendingNotificationQueue: NotificationItem[];
 
   // Runtime/session state (not persisted)
   authUser: AuthUser | null;
@@ -128,6 +139,7 @@ interface TaskTrackStoreState {
   apiError: string | null;
   isSyncing: boolean;
   expoPushToken: string | null;
+  pushPermissionStatus: 'granted' | 'denied' | 'undetermined';
 
   // Lifecycle & sync
   initializeApp: () => () => void;
@@ -154,6 +166,8 @@ interface TaskTrackStoreState {
   setDomainPreset: (preset: DomainPresetKey) => void;
   setHoursPerDay: (hours: number) => void;
   updateNotificationSettings: (patch: Partial<NotificationSettings>) => void;
+  updateCategoryPreferences: (patch: Partial<NotificationCategoryPreferences>) => void;
+  flushPendingNotificationQueue: () => Promise<void>;
 
   // Team & Staff
   addTeamMember: (
@@ -174,7 +188,10 @@ interface TaskTrackStoreState {
   togglePriority: (workId: string) => void;
   toggleWorkStep: (workId: string, stepId: string) => void;
   startWork: (workId: string) => void;
+  acceptWork: (workId: string) => void;
   completeWork: (workId: string) => void;
+  reopenWork: (workId: string, reason?: string) => void;
+  requestDeadlineExtension: (workId: string, extraHours: number, reason: string) => void;
   addWorkAttachment: (
     workId: string,
     fileName: string,
@@ -323,6 +340,8 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
         language: 'en',
         theme: 'dark',
         notificationSettings: DEFAULT_NOTIFICATION_SETTINGS,
+        categoryPreferences: DEFAULT_CATEGORY_PREFERENCES,
+        pendingNotificationQueue: [],
 
         authUser: null,
         authReady: false,
@@ -330,13 +349,21 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
         apiError: null,
         isSyncing: false,
         expoPushToken: null,
+        pushPermissionStatus: 'undetermined',
 
         dismissApiError: () => set({ apiError: null }),
         setEnteredWorkspace: (entered) => set({ enteredWorkspace: entered }),
 
         initializeApp: () => {
-          void registerForPushNotificationsAsync().then((token) => {
-            if (token) set({ expoPushToken: token });
+          void registerForPushNotificationsAsync().then((res) => {
+            set({
+              expoPushToken: res.token,
+              pushPermissionStatus: res.permissionStatus,
+            });
+            const uid = getCurrentUser().uid;
+            if (res.token && uid) {
+              void savePushTokenToSupabase(uid, res.token);
+            }
           });
 
           let unsubRealtime: (() => void) | null = null;
@@ -344,8 +371,13 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
             set({ authUser: user, authReady: true });
             if (user && isSupabaseConfigured) {
               set({ enteredWorkspace: true });
+              const token = get().expoPushToken;
+              if (token) {
+                void savePushTokenToSupabase(user.uid, token);
+              }
               void testConnection().then((ok) => {
                 if (ok) {
+                  void get().flushPendingNotificationQueue();
                   void get().refreshFromSupabase();
                   if (!unsubRealtime) {
                     unsubRealtime = subscribeToRealtimeUpdates(() => {
@@ -398,12 +430,17 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
               return;
             }
 
+            const remotePrefs = await fetchNotificationPreferences(
+              matched?.uid || getCurrentUser().uid,
+            ).catch(() => null);
+
             set((state) => ({
               users: profiles.length > 0 ? profiles : state.users,
               works,
               messages,
               notifications,
               activities,
+              categoryPreferences: remotePrefs || state.categoryPreferences,
               isSyncing: false,
             }));
           } catch (err) {
@@ -483,6 +520,10 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
             }));
             if (get().authUser) {
               await syncUserProfile(resetProfile).catch(reportSyncError);
+            }
+            const token = get().expoPushToken;
+            if (token) {
+              void deactivatePushTokenInSupabase(token).catch(() => undefined);
             }
             await signOutSupabase();
             set({ authUser: null, enteredWorkspace: false });
@@ -576,28 +617,114 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
             notificationSettings: { ...s.notificationSettings, ...patch },
           })),
 
+        updateCategoryPreferences: (patch) => {
+          const next = { ...get().categoryPreferences, ...patch };
+          set({ categoryPreferences: next });
+          const uid = getCurrentUser().uid;
+          if (get().authUser && uid) {
+            void saveNotificationPreferences(uid, next).catch(reportSyncError);
+          }
+        },
+
+        flushPendingNotificationQueue: async () => {
+          const queue = get().pendingNotificationQueue;
+          if (!queue.length || !isSupabaseConfigured || !get().authUser) return;
+          const remaining: NotificationItem[] = [];
+          for (const notif of queue) {
+            try {
+              await saveNotificationInDb(notif);
+              void sendServerPushNotification({
+                notificationId: notif.id,
+                recipientUserId: notif.userId,
+                title: notif.title,
+                body: notif.body,
+                workId: notif.workId,
+                type: notif.type,
+              });
+            } catch {
+              remaining.push(notif);
+            }
+          }
+          set({ pendingNotificationQueue: remaining });
+        },
+
         emitNotification: (userId, type, title, body, workId, options) => {
+          const current = getCurrentUser();
+          const work = workId ? get().works.find((w) => w.id === workId) : undefined;
+          const nowIso = new Date().toISOString();
+
+          const { notificationSettings, categoryPreferences, authUser, notifications } =
+            get();
+          if (!notificationSettings.enabledTypes[type]) return;
+
+          // Respect category preferences while keeping critical system history
+          const isAssignment = type === 'work_assigned';
+          const isUpdate =
+            type === 'task_accepted' ||
+            type === 'work_started' ||
+            type === 'task_progress' ||
+            type === 'evidence_submitted' ||
+            type === 'extension_requested' ||
+            type === 'task_reopened';
+          const isCompletion = type === 'work_completed';
+          const isDeadline =
+            type === 'deadline_reminder' ||
+            type === 'end_alarm' ||
+            type === 'step_reminder' ||
+            type === 'auto_nudge';
+          const isMessage =
+            type === 'admin_message' || type === 'problem_reported';
+
+          if (isAssignment && !categoryPreferences.taskAssignment) return;
+          if (isUpdate && !categoryPreferences.taskUpdates) return;
+          if (isCompletion && !categoryPreferences.taskCompletion) return;
+          if (isDeadline && !categoryPreferences.deadlineReminders) return;
+          if (isMessage && !categoryPreferences.adminMessages) return;
+
+          // Prevent duplicate notifications within 5 seconds
+          const isDuplicate = notifications.some(
+            (n) =>
+              n.userId === userId &&
+              n.type === type &&
+              n.workId === workId &&
+              n.title === title &&
+              Math.abs(new Date(n.createdAt).getTime() - Date.now()) < 5000,
+          );
+          if (isDuplicate) return;
+
           const notif: NotificationItem = {
             id: uidGen('notif'),
-            orgId: getCurrentUser().orgId || 'default_org',
+            orgId: current.orgId || 'default_org',
             userId,
+            senderId: current.uid,
             type,
             title,
             body,
             workId,
+            taskTitle: work?.title,
             read: false,
-            createdAt: new Date().toISOString(),
+            createdAt: nowIso,
           };
 
-          const { notificationSettings, authUser } = get();
-          if (!notificationSettings.enabledTypes[type]) return;
-
-          if (options?.alarm) {
-            void dispatchEndTimeAlarm(notificationSettings, title, body);
-          } else if (options?.vibrate) {
-            void dispatchStrongVibrationReminder(notificationSettings, title, body);
-          } else {
-            void dispatchGentleNotification(notificationSettings, title, body);
+          if (categoryPreferences.inAppNotifications) {
+            if (options?.alarm) {
+              void dispatchEndTimeAlarm(notificationSettings, title, body, {
+                workId: workId || '',
+                notificationId: notif.id,
+              });
+            } else if (options?.vibrate) {
+              void dispatchStrongVibrationReminder(
+                notificationSettings,
+                title,
+                body,
+                { workId: workId || '', notificationId: notif.id },
+              );
+            } else if (userId === current.uid) {
+              void dispatchGentleNotification(notificationSettings, title, body, {
+                workId: workId || '',
+                notificationId: notif.id,
+              });
+            }
           }
 
           set((s) => ({
@@ -605,7 +732,27 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
           }));
 
           if (authUser) {
-            void saveNotificationInDb(notif).catch(reportSyncError);
+            void saveNotificationInDb(notif)
+              .then(() => {
+                if (categoryPreferences.pushNotifications) {
+                  void sendServerPushNotification({
+                    notificationId: notif.id,
+                    recipientUserId: notif.userId,
+                    title: notif.title,
+                    body: notif.body,
+                    workId: notif.workId,
+                    type: notif.type,
+                  });
+                }
+              })
+              .catch(() => {
+                set((s) => ({
+                  pendingNotificationQueue: [
+                    ...s.pendingNotificationQueue,
+                    notif,
+                  ],
+                }));
+              });
           }
         },
 
@@ -916,15 +1063,23 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
             users: applyWorkScheduleStaffStatus(s.users, work.staffIds, now),
           }));
 
-          const scheduleBody = formatScheduleInstructionsNotification(work);
+          const deadlineLabel = work.scheduledEndAt
+            ? new Date(work.scheduledEndAt).toLocaleString()
+            : 'Flexible';
+          const assignedAtLabel = new Date(now).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          const priorityLabel = work.isPriority ? 'HIGH PRIORITY' : 'Normal';
+          const scheduleBody = `Assigned by: ${current.name} · Priority: ${priorityLabel} · Deadline: ${deadlineLabel} · Assigned at ${assignedAtLabel}. ${formatScheduleInstructionsNotification(work)}`;
           work.staffIds.forEach((sid) => {
             get().emitNotification(
               sid,
               isInstant ? 'work_started' : 'work_assigned',
-              `${isInstant ? 'Instant Work Started' : 'New Schedule'}: ${work.title}`,
+              `${isInstant ? 'Instant Work Started' : 'New Task Assigned'}: ${work.title}`,
               scheduleBody,
               work.id,
-              { vibrate: isInstant },
+              { vibrate: isInstant || work.isPriority },
             );
           });
 
@@ -1062,6 +1217,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
           const current = getCurrentUser();
           const now = new Date().toISOString();
           let nextSteps: WorkItem['steps'] = [];
+          const targetWork = get().works.find((w) => w.id === workId);
 
           set((s) => ({
             works: s.works.map((w) => {
@@ -1080,6 +1236,28 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
             }),
           }));
 
+          if (targetWork && nextSteps.length > 0) {
+            const doneCount = nextSteps.filter((st) => st.completed).length;
+            const pct = Math.round((doneCount / nextSteps.length) * 100);
+            const notifyIds = new Set<string>([
+              targetWork.leadId,
+              ...get()
+                .users.filter((u) => u.role === 'admin' || u.role === 'superadmin')
+                .map((u) => u.uid),
+            ]);
+            notifyIds.forEach((uid) => {
+              if (uid !== current.uid) {
+                get().emitNotification(
+                  uid,
+                  'task_progress',
+                  `Progress Update (${pct}%): ${targetWork.title}`,
+                  `${current.name} updated steps (${doneCount}/${nextSteps.length} completed).`,
+                  workId,
+                );
+              }
+            });
+          }
+
           if (get().authUser && nextSteps.length > 0) {
             void updateWorkFieldsInDb(workId, { steps: nextSteps }).catch(
               reportSyncError,
@@ -1087,9 +1265,38 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
           }
         },
 
+        acceptWork: (workId) => {
+          const work = get().works.find((w) => w.id === workId);
+          if (!work) return;
+          const current = getCurrentUser();
+          const notifyIds = new Set<string>([
+            work.leadId,
+            ...get()
+              .users.filter((u) => u.role === 'admin' || u.role === 'superadmin')
+              .map((u) => u.uid),
+          ]);
+          notifyIds.forEach((uid) => {
+            if (uid !== current.uid) {
+              get().emitNotification(
+                uid,
+                'task_accepted',
+                `Task Accepted: ${work.title}`,
+                `${current.name} accepted the assigned work.`,
+                workId,
+              );
+            }
+          });
+          get().appendActivity(
+            'task_accepted',
+            `${current.name} accepted "${work.title}"`,
+            workId,
+          );
+        },
+
         startWork: (workId) => {
           const work = get().works.find((w) => w.id === workId);
           if (!work || work.status === 'ongoing') return;
+          const current = getCurrentUser();
           const now = new Date().toISOString();
 
           set((s) => ({
@@ -1104,6 +1311,24 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
                 : u,
             ),
           }));
+
+          const notifyIds = new Set<string>([
+            work.leadId,
+            ...get()
+              .users.filter((u) => u.role === 'admin' || u.role === 'superadmin')
+              .map((u) => u.uid),
+          ]);
+          notifyIds.forEach((uid) => {
+            if (uid !== current.uid) {
+              get().emitNotification(
+                uid,
+                'work_started',
+                `Work Started: ${work.title}`,
+                `${current.name} started working on "${work.title}".`,
+                workId,
+              );
+            }
+          });
 
           get().appendActivity(
             'work_started',
@@ -1121,6 +1346,7 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
         completeWork: (workId) => {
           const work = get().works.find((w) => w.id === workId);
           if (!work || work.status === 'completed') return;
+          const current = getCurrentUser();
           const nowMs = Date.now();
           const now = new Date(nowMs).toISOString();
           const finalDuration = getLiveElapsedSeconds(work, nowMs);
@@ -1148,13 +1374,22 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
             };
           });
 
-          get().emitNotification(
+          const notifyIds = new Set<string>([
             work.leadId,
-            'work_completed',
-            `Completed: ${work.title}`,
-            `Final tracked duration: ${formatDurationSeconds(finalDuration)}.`,
-            workId,
-          );
+            ...get()
+              .users.filter((u) => u.role === 'admin' || u.role === 'superadmin')
+              .map((u) => u.uid),
+          ]);
+          notifyIds.forEach((uid) => {
+            get().emitNotification(
+              uid,
+              'work_completed',
+              `Completed: ${work.title}`,
+              `${current.name} completed "${work.title}" in ${formatDurationSeconds(finalDuration)}.`,
+              workId,
+              { vibrate: true },
+            );
+          });
           get().appendActivity(
             'work_completed',
             `Completed "${work.title}" in ${formatDurationSeconds(finalDuration)}`,
@@ -1167,6 +1402,72 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
               totalDurationSeconds: finalDuration,
             }).catch(reportSyncError);
           }
+        },
+
+        reopenWork: (workId, reason) => {
+          const work = get().works.find((w) => w.id === workId);
+          if (!work) return;
+          const current = getCurrentUser();
+          const now = new Date().toISOString();
+
+          set((s) => ({
+            works: s.works.map((w) =>
+              w.id === workId
+                ? { ...w, status: 'ongoing', completedAt: undefined, updatedAt: now }
+                : w,
+            ),
+          }));
+
+          work.staffIds.forEach((sid) => {
+            get().emitNotification(
+              sid,
+              'task_reopened',
+              `Task Reopened: ${work.title}`,
+              `${current.name} reopened "${work.title}"${reason ? `: ${reason}` : '.'}`,
+              workId,
+              { vibrate: true },
+            );
+          });
+          get().appendActivity(
+            'task_reopened',
+            `Reopened "${work.title}"${reason ? ` (${reason})` : ''}`,
+            workId,
+          );
+          if (get().authUser) {
+            void updateWorkFieldsInDb(workId, {
+              status: 'ongoing',
+              completedAt: null,
+            }).catch(reportSyncError);
+          }
+        },
+
+        requestDeadlineExtension: (workId, extraHours, reason) => {
+          const work = get().works.find((w) => w.id === workId);
+          if (!work) return;
+          const current = getCurrentUser();
+          const notifyIds = new Set<string>([
+            work.leadId,
+            ...get()
+              .users.filter((u) => u.role === 'admin' || u.role === 'superadmin')
+              .map((u) => u.uid),
+          ]);
+          notifyIds.forEach((uid) => {
+            if (uid !== current.uid) {
+              get().emitNotification(
+                uid,
+                'extension_requested',
+                `Time Extension Requested: ${work.title}`,
+                `${current.name} requested +${extraHours}h: ${reason || 'Additional time needed.'}`,
+                workId,
+                { vibrate: true },
+              );
+            }
+          });
+          get().appendActivity(
+            'extension_requested',
+            `${current.name} requested +${extraHours}h for "${work.title}"`,
+            workId,
+          );
         },
 
         addWorkAttachment: async (workId, fileName, localUri, mimeType) => {
@@ -1199,6 +1500,27 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
             void updateWorkFieldsInDb(workId, {
               attachments: nextAttachments,
             }).catch(reportSyncError);
+          }
+
+          const targetWork = get().works.find((w) => w.id === workId);
+          if (targetWork) {
+            const notifyIds = new Set<string>([
+              targetWork.leadId,
+              ...get()
+                .users.filter((u) => u.role === 'admin' || u.role === 'superadmin')
+                .map((u) => u.uid),
+            ]);
+            notifyIds.forEach((uid) => {
+              if (uid !== current.uid) {
+                get().emitNotification(
+                  uid,
+                  'evidence_submitted',
+                  `Evidence Submitted: ${targetWork.title}`,
+                  `${current.name} uploaded "${fileName}" as completion evidence.`,
+                  workId,
+                );
+              }
+            });
           }
           return attachment;
         },
@@ -1259,14 +1581,58 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
           set((s) => ({ messages: [...s.messages, msg] }));
 
           if (isProblem) {
-            get().emitNotification(
+            const notifyIds = new Set<string>([
               work.leadId,
-              'problem_reported',
-              `Problem Reported: ${work.title}`,
-              `${current.name}: ${clean}`,
-              workId,
-              { vibrate: true },
-            );
+              ...get()
+                .users.filter((u) => u.role === 'admin' || u.role === 'superadmin')
+                .map((u) => u.uid),
+            ]);
+            notifyIds.forEach((uid) => {
+              if (uid !== current.uid) {
+                get().emitNotification(
+                  uid,
+                  'problem_reported',
+                  `Problem Reported: ${work.title}`,
+                  `${current.name}: ${clean}`,
+                  workId,
+                  { vibrate: true },
+                );
+              }
+            });
+          } else if (
+            current.role === 'admin' ||
+            current.role === 'superadmin' ||
+            current.role === 'lead'
+          ) {
+            work.staffIds.forEach((sid) => {
+              if (sid !== current.uid) {
+                get().emitNotification(
+                  sid,
+                  'admin_message',
+                  `Message from ${current.name}: ${work.title}`,
+                  clean,
+                  workId,
+                );
+              }
+            });
+          } else {
+            const notifyIds = new Set<string>([
+              work.leadId,
+              ...get()
+                .users.filter((u) => u.role === 'admin' || u.role === 'superadmin')
+                .map((u) => u.uid),
+            ]);
+            notifyIds.forEach((uid) => {
+              if (uid !== current.uid) {
+                get().emitNotification(
+                  uid,
+                  'admin_message',
+                  `Staff Comment: ${work.title}`,
+                  `${current.name}: ${clean}`,
+                  workId,
+                );
+              }
+            });
           }
 
           if (get().authUser) {
@@ -1362,17 +1728,43 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
           return sent;
         },
 
-        markNotificationRead: (id) =>
+        markNotificationRead: (id) => {
+          const readAt = new Date().toISOString();
           set((s) => ({
             notifications: s.notifications.map((n) =>
-              n.id === id ? { ...n, read: true } : n,
+              n.id === id ? { ...n, read: true, readAt } : n,
             ),
-          })),
+          }));
+          if (get().authUser) {
+            void markNotificationReadInDb(id, readAt).catch(reportSyncError);
+          }
+        },
 
-        markAllNotificationsRead: () =>
+        markAllNotificationsRead: () => {
+          const readAt = new Date().toISOString();
+          const current = getCurrentUser();
+          const targetIds = get()
+            .notifications.filter(
+              (n) =>
+                !n.read &&
+                (current.role === 'admin' ||
+                  current.role === 'superadmin' ||
+                  n.userId === current.uid),
+            )
+            .map((n) => n.id);
           set((s) => ({
-            notifications: s.notifications.map((n) => ({ ...n, read: true })),
-          })),
+            notifications: s.notifications.map((n) => ({
+              ...n,
+              read: true,
+              readAt: n.readAt || readAt,
+            })),
+          }));
+          if (get().authUser && targetIds.length > 0) {
+            void markAllNotificationsReadInDb(targetIds, readAt).catch(
+              reportSyncError,
+            );
+          }
+        },
 
         deleteNotification: (id) => {
           set((s) => ({
@@ -1443,6 +1835,8 @@ export const useTaskTrackStore = create<TaskTrackStoreState>()(
         language: state.language,
         theme: state.theme,
         notificationSettings: state.notificationSettings,
+        categoryPreferences: state.categoryPreferences,
+        pendingNotificationQueue: state.pendingNotificationQueue,
       }),
     },
   ),
