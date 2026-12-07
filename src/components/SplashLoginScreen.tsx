@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { AppLanguage, UserProfile } from '../types/domain';
 import { TRANSLATIONS } from '../config/i18n';
-import { FireWavesBackdrop, FlameEmberIcon } from './FireMotion';
+import { FireWavesBackdrop, TaskTrackAppIcon } from './FireMotion';
 import { formatUserFriendlyError } from '../utils/apiResilience';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import {
@@ -122,9 +122,7 @@ export function SplashLoginScreen({
         {/* Top Bar */}
         <View style={[styles.topBar, { maxWidth: 1180 }]}>
           <View style={styles.brandRow}>
-            <View style={[styles.brandBadge, { backgroundColor: theme.accent }]}>
-              <FlameEmberIcon size={22} />
-            </View>
+            <TaskTrackAppIcon size={42} />
             <Text style={[styles.brandTitle, { color: theme.textPrimary }]}>
               {t.appName}
             </Text>

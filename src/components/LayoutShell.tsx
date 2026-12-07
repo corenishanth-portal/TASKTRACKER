@@ -30,7 +30,7 @@ import { TRANSLATIONS } from '../config/i18n';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import { DESKTOP_CARD_SHADOW, RN_FONTS, useAppTheme } from '../theme/rnTheme';
 import { BellRingButton } from './MotionPrimitives';
-import { FlameEmberIcon } from './FireMotion';
+import { FlameEmberIcon, TaskTrackAppIcon } from './FireMotion';
 import { RNButton, RNInput, RNSelect } from './RNPrimitives';
 import { UserPhotoAvatar } from './UserPhotoAvatar';
 
@@ -167,9 +167,7 @@ export function LayoutShell({
                 sidebarCollapsed && { justifyContent: 'center', paddingHorizontal: 0 },
               ]}
             >
-              <View style={[styles.brandMark, { backgroundColor: theme.accent }]}>
-                <FlameEmberIcon size={22} />
-              </View>
+              <TaskTrackAppIcon size={38} />
               {!sidebarCollapsed ? (
                 <View style={styles.brandTextWrap}>
                   <Text numberOfLines={1} style={[styles.brandTitle, { color: theme.textPrimary }]}>

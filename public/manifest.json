@@ -5,19 +5,19 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#FFFAF5",
+  "background_color": "#020617",
   "theme_color": "#EA580C",
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/assets/aistudio/image_7523d8ca.png",
+      "src": "/assets/tasktrack-icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/assets/aistudio/image_7523d8ca.png",
-      "sizes": "512x512",
+      "src": "/assets/tasktrack-icon.png",
+      "sizes": "1024x1024",
       "type": "image/png",
       "purpose": "any maskable"
     }

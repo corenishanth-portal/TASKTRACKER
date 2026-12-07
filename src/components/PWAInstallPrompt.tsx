@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Download, Share2, Smartphone, X } from 'lucide-react';
+import { Download, Share2, X } from 'lucide-react';
 import { DESKTOP_CARD_SHADOW, RN_FONTS, useAppTheme } from '../theme/rnTheme';
+import { TaskTrackAppIcon } from './FireMotion';
 import { RNButton } from './RNPrimitives';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -104,9 +105,7 @@ export function PWAInstallPrompt() {
         >
           <View style={styles.header}>
             <View style={styles.headerLeft}>
-              <View style={[styles.iconBox, { backgroundColor: theme.accent }]}>
-                <Smartphone size={20} color="#FFFFFF" />
-              </View>
+              <TaskTrackAppIcon size={44} />
               <View style={{ flex: 1 }}>
                 <Text style={[styles.title, { color: theme.textPrimary }]}>
                   Install TaskTrack App

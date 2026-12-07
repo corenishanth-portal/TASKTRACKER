@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Animated,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -10,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Clock, Flame, Lock } from 'lucide-react-native';
+import { Clock, Lock } from 'lucide-react-native';
 import { TRANSLATIONS } from '../config/i18n';
 import { useTaskTrackStore } from '../store/useTaskTrackStore';
 import { useAppTheme } from '../theme/theme';
@@ -29,6 +31,26 @@ export function SplashAuthScreen() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1.07,
+          duration: 1400,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 1400,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulseAnim]);
 
   const onEmailSubmit = async () => {
     setNotice(null);
@@ -67,9 +89,21 @@ export function SplashAuthScreen() {
         <ScrollView contentContainerStyle={styles.scroll}>
           <View style={styles.topBar}>
             <View style={styles.brandRow}>
-              <View style={[styles.logoBox, { backgroundColor: theme.accent }]}>
-                <Flame size={22} color="#FFFFFF" />
-              </View>
+              <Animated.View
+                style={[
+                  styles.logoBox,
+                  {
+                    backgroundColor: '#0F172A',
+                    overflow: 'hidden',
+                    transform: [{ scale: pulseAnim }],
+                  },
+                ]}
+              >
+                <Image
+                  source={require('../../assets/icon.png')}
+                  style={{ width: 38, height: 38, borderRadius: 10 }}
+                />
+              </Animated.View>
               <Text style={[styles.brandName, { color: theme.textPrimary }]}>
                 {t.appName}
               </Text>

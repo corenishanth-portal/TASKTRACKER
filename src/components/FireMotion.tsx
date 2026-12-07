@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { motion } from 'motion/react';
 import { Animated, Easing, Platform, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 import confetti from 'canvas-confetti';
 import { useReducedMotionRN } from '../hooks/useReducedMotionRN';
@@ -346,6 +347,64 @@ export function triggerFireBurst() {
   } catch {
     // Ignore headless environments without canvas
   }
+}
+
+export function TaskTrackAppIcon({
+  size = 42,
+  glow = true,
+}: {
+  size?: number;
+  glow?: boolean;
+}) {
+  const prefersReduced = useReducedMotionRN();
+
+  return (
+    <motion.div
+      initial={{ scale: 0.9, opacity: 0 }}
+      animate={
+        prefersReduced
+          ? { scale: 1, opacity: 1 }
+          : {
+              scale: [1, 1.05, 1],
+              opacity: 1,
+            }
+      }
+      transition={{
+        opacity: { duration: 0.35 },
+        scale: prefersReduced
+          ? { duration: 0.2 }
+          : { duration: 3.2, repeat: Infinity, ease: 'easeInOut' },
+      }}
+      whileHover={prefersReduced ? undefined : { scale: 1.1, rotate: -3 }}
+      whileTap={prefersReduced ? undefined : { scale: 0.94 }}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: Math.round(size * 0.26),
+        overflow: 'hidden',
+        flexShrink: 0,
+        boxShadow: glow
+          ? '0 0 18px rgba(234, 88, 12, 0.45), 0 4px 12px rgba(0, 0, 0, 0.3)'
+          : '0 2px 8px rgba(0, 0, 0, 0.25)',
+        border: '1px solid rgba(251, 146, 60, 0.45)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#0F172A',
+      }}
+    >
+      <img
+        src="/assets/tasktrack-icon-192.png"
+        alt="TaskTrack Icon"
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          display: 'block',
+        }}
+      />
+    </motion.div>
+  );
 }
 
 const styles = StyleSheet.create({
