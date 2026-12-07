@@ -145,6 +145,47 @@ function showSystemBrowserNotification(
   }
 }
 
+export async function sendTestWebSystemNotification(): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return {
+      ok: false,
+      message: 'Browser notifications are not supported on this device.',
+    };
+  }
+
+  let perm = Notification.permission;
+  if (perm !== 'granted') {
+    perm = await Notification.requestPermission();
+  }
+  if (perm !== 'granted') {
+    return {
+      ok: false,
+      message:
+        'Notification permission was denied. Enable notifications in your phone browser site settings.',
+    };
+  }
+
+  await registerMessagingServiceWorker();
+  triggerStrongVibration(STRONG_REMINDER_VIBRATION);
+  showSystemBrowserNotification(
+    'TaskTrack System Notification Active',
+    'Test alert delivered! Lock-screen & system alerts are working on this installed device.',
+    {
+      tag: `tasktrack-test-${Date.now()}`,
+      silent: false,
+      vibrate: STRONG_REMINDER_VIBRATION,
+      requireInteraction: true,
+    },
+  );
+  return {
+    ok: true,
+    message: 'Test system notification sent to this device.',
+  };
+}
+
 export function dispatchGentleNotification(
   settings: NotificationSettings,
   title: string,

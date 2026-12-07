@@ -23,7 +23,11 @@ import {
   NotificationSettings,
 } from '../types/domain';
 import { DOMAIN_PRESETS } from '../config/domains';
-import { playEndTimeAlarmChime, triggerStrongVibration } from '../services/notifications';
+import {
+  playEndTimeAlarmChime,
+  sendTestWebSystemNotification,
+  triggerStrongVibration,
+} from '../services/notifications';
 import { AnimatedSwitch, TactileOptionButton } from '../components/MotionPrimitives';
 import { FireWavesBackdrop, FlameEmberIcon } from '../components/FireMotion';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
@@ -102,6 +106,7 @@ export function SettingsPage({
   const theme = useAppTheme();
   const layout = useResponsiveLayout();
   const [testAlertStatus, setTestAlertStatus] = useState<string | null>(null);
+  const [testSystemStatus, setTestSystemStatus] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
   const handleTestAlarmAndVibration = () => {
@@ -446,6 +451,47 @@ export function SettingsPage({
                 </View>
               </View>
             ) : null}
+          </View>
+
+          <View
+            style={{
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              paddingTop: 12,
+              borderTopWidth: 1,
+              borderTopColor: theme.border,
+            }}
+          >
+            <View style={{ flex: 1, minWidth: 180 }}>
+              <Text style={[styles.switchHeading, { color: theme.textPrimary }]}>
+                Test Device System Notification
+              </Text>
+              <Text
+                style={[
+                  styles.switchDesc,
+                  { color: testSystemStatus ? theme.accentText : theme.textMuted },
+                ]}
+              >
+                {testSystemStatus ||
+                  'Send a live test notification to verify lock-screen & system alerts on this installed phone.'}
+              </Text>
+            </View>
+            <RNButton
+              theme={theme}
+              variant="primary"
+              compact
+              label="Send Test Notification"
+              icon={<Bell size={14} color="#FFFFFF" />}
+              onPress={() => {
+                onUpdateNotificationSettings({ browserPushEnabled: true });
+                void sendTestWebSystemNotification().then((res) =>
+                  setTestSystemStatus(res.message),
+                );
+              }}
+            />
           </View>
         </View>
       </RNCard>
