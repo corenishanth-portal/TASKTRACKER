@@ -1,0 +1,79 @@
+{
+  "entities": {
+    "BootstrapState": {
+      "title": "BootstrapState",
+      "description": "Tracks one-time safe creation of the first organization Admin.",
+      "type": "object",
+      "properties": {
+        "adminClaimed": { "type": "boolean" },
+        "firstAdminUid": { "type": "string", "maxLength": 128 },
+        "firstAdminEmail": { "type": "string", "maxLength": 254 },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminClaimed", "firstAdminUid", "firstAdminEmail", "claimedAt"]
+    },
+    "StaffAllowlistEntry": {
+      "title": "StaffAllowlistEntry",
+      "description": "Admin-managed email allowlist entry defining assigned role and importance.",
+      "type": "object",
+      "properties": {
+        "emailNormalized": { "type": "string", "maxLength": 254 },
+        "emailDisplay": { "type": "string", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["admin", "incharge", "employee"] },
+        "department": { "type": "string", "maxLength": 80 },
+        "isImportant": { "type": "boolean" },
+        "addedByUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["invited", "active"] },
+        "userId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["emailNormalized", "emailDisplay", "role", "department", "isImportant", "addedByUid", "status", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Task Tracker staff profile synchronized with allowlist role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "emailNormalized": { "type": "string", "maxLength": 254 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "incharge", "employee"] },
+        "department": { "type": "string", "maxLength": 80 },
+        "isImportant": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "emailNormalized", "fullName", "role", "department", "isImportant", "createdAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted Admin role marker document keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "emailNormalized": { "type": "string", "maxLength": 254 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "emailNormalized", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/system/bootstrap": {
+      "schema": { "$ref": "#/entities/BootstrapState" },
+      "description": "Singleton bootstrap lock preventing duplicate first-admin claims."
+    },
+    "/staff_allowlist/{emailKey}": {
+      "schema": { "$ref": "#/entities/StaffAllowlistEntry" },
+      "description": "Admin-approved staff emails and role assignments."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user account profiles."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted admin role registry."
+    }
+  }
+}

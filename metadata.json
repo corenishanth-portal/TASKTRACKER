@@ -1,0 +1,8 @@
+{
+  "name": "Task Tracker",
+  "description": "Role-governed task, budget, and resource tracker with allowlist authentication and pure obsidian design.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

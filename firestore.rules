@@ -1,0 +1,142 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_@.\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function bootstrapClaimed() {
+      return exists(/databases/$(database)/documents/system/bootstrap);
+    }
+
+    function isValidBootstrap(data) {
+      return data.keys().hasAll(['adminClaimed', 'firstAdminUid', 'firstAdminEmail', 'claimedAt']) &&
+        data.keys().hasOnly(['adminClaimed', 'firstAdminUid', 'firstAdminEmail', 'claimedAt']) &&
+        data.adminClaimed == true &&
+        data.firstAdminUid == request.auth.uid &&
+        data.firstAdminEmail is string &&
+        data.firstAdminEmail.size() <= 254 &&
+        data.firstAdminEmail == request.auth.token.email &&
+        data.claimedAt == request.time;
+    }
+
+    function isValidAllowlistEntry(data) {
+      return data.keys().hasAll(['emailNormalized', 'emailDisplay', 'role', 'department', 'isImportant', 'addedByUid', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['emailNormalized', 'emailDisplay', 'role', 'department', 'isImportant', 'addedByUid', 'status', 'userId', 'createdAt', 'updatedAt']) &&
+        data.emailNormalized is string && data.emailNormalized.size() > 0 && data.emailNormalized.size() <= 254 &&
+        data.emailDisplay is string && data.emailDisplay.size() > 0 && data.emailDisplay.size() <= 254 &&
+        data.role in ['admin', 'incharge', 'employee'] &&
+        data.department is string && data.department.size() > 0 && data.department.size() <= 80 &&
+        data.isImportant is bool &&
+        data.addedByUid is string && data.addedByUid.size() <= 128 &&
+        data.status in ['invited', 'active'];
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'emailNormalized', 'fullName', 'role', 'department', 'isImportant', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'emailNormalized', 'fullName', 'role', 'department', 'isImportant', 'createdAt', 'updatedAt']) &&
+        data.uid == request.auth.uid &&
+        data.emailNormalized is string && data.emailNormalized.size() <= 254 &&
+        data.emailNormalized == request.auth.token.email &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.role in ['admin', 'incharge', 'employee'] &&
+        data.department is string && data.department.size() <= 80 &&
+        data.isImportant is bool;
+    }
+
+    // Singleton First-Admin Bootstrap Lock
+    match /system/bootstrap {
+      allow get: if isSignedIn();
+      allow create: if isSignedIn() && !bootstrapClaimed() && isValidBootstrap(incoming());
+      allow update, delete: if false;
+    }
+
+    // Trusted Admin Markers
+    match /admins/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(userId) && (
+        (
+          request.auth.uid == userId &&
+          !bootstrapClaimed() &&
+          getAfter(/databases/$(database)/documents/system/bootstrap).data.firstAdminUid == request.auth.uid
+        ) || isAdmin()
+      );
+      allow delete: if isAdmin() && request.auth.uid != userId;
+      allow update: if false;
+    }
+
+    // Admin-Controlled Staff Email Allowlist
+    match /staff_allowlist/{emailKey} {
+      allow get: if isSignedIn() && (isAdmin() || emailKey == request.auth.token.email);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.emailNormalized == request.auth.token.email);
+      allow create: if isSignedIn() && isValidId(emailKey) && isValidAllowlistEntry(incoming()) && (
+        isAdmin() || (
+          !bootstrapClaimed() &&
+          emailKey == request.auth.token.email &&
+          incoming().role == 'admin' &&
+          getAfter(/databases/$(database)/documents/system/bootstrap).data.firstAdminUid == request.auth.uid
+        )
+      );
+      allow update: if isSignedIn() && isValidId(emailKey) && isValidAllowlistEntry(incoming()) && (
+        isAdmin() || (
+          emailKey == request.auth.token.email &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'userId', 'updatedAt']) &&
+          incoming().status == 'active' &&
+          incoming().userId == request.auth.uid &&
+          incoming().updatedAt == request.time
+        )
+      );
+      allow delete: if isAdmin() && emailKey != request.auth.token.email;
+    }
+
+    // User Profiles (Role strictly verified against allowlist or first-admin bootstrap)
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time && (
+          (
+            exists(/databases/$(database)/documents/staff_allowlist/$(request.auth.token.email)) &&
+            get(/databases/$(database)/documents/staff_allowlist/$(request.auth.token.email)).data.role == incoming().role
+          ) || (
+            !bootstrapClaimed() &&
+            incoming().role == 'admin' &&
+            getAfter(/databases/$(database)/documents/system/bootstrap).data.firstAdminUid == request.auth.uid
+          )
+        );
+      allow update: if isSignedIn() && isValidId(userId) && isValidUserProfile(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == userId &&
+          incoming().role == existing().role &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt'])
+        )
+      );
+      allow delete: if isAdmin() && request.auth.uid != userId;
+    }
+  }
+}

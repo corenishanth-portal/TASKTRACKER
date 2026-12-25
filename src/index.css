@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --bg-canvas: #000000;
+    --bg-surface: #0b0c10;
+    --bg-surface-elevated: #12141a;
+    --bg-input: #0d0f13;
+    --border-subtle: #1f222b;
+    --border-focus: #3e4454;
+    --text-primary: #ffffff;
+    --text-secondary: #8e95a5;
+    --text-muted: #5a6070;
+  }
+
+  html,
+  body {
+    background-color: #000000;
+    color: #ffffff;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    min-height: 100%;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes tt-t-reveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes tt-check-draw {
+  0% {
+    opacity: 0;
+    stroke-dashoffset: 100;
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes tt-aura-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes tt-tab-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes tt-sheet-up {
+  0% {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tt-orb-pop {
+  0% {
+    transform: translateX(-50%) scale(0.9);
+  }
+  60% {
+    transform: translateX(-50%) scale(1.06);
+  }
+  100% {
+    transform: translateX(-50%) scale(1);
+  }
+}
+
+.animate-tt-t {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: tt-t-reveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tt-check {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: tt-check-draw 620ms 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-tt-aura {
+  animation: tt-aura-pulse 2.4s ease-in-out infinite;
+}
+
+.animate-tab-enter {
+  animation: tt-tab-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-sheet-up {
+  animation: tt-sheet-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-orb-pop {
+  animation: tt-orb-pop 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
