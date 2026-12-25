@@ -46,7 +46,7 @@ export function createApiRouter() {
       const sessionEmail = getSessionEmail(req);
       const state = await readAuthStateSnapshot(sessionEmail);
       if (sessionEmail && !state.currentUserEmail) {
-        clearSessionCookie(res);
+        clearSessionCookie(res, req);
       }
       res.json({ state });
     }),
@@ -57,7 +57,7 @@ export function createApiRouter() {
     asyncRoute(async (req, res) => {
       const { email, password } = (req.body ?? {}) as { email?: string; password?: string };
       const signedInEmail = await dbSignInWithPassword(String(email ?? ''), String(password ?? ''));
-      setSessionCookie(res, signedInEmail);
+      setSessionCookie(res, signedInEmail, req);
       const state = await readAuthStateSnapshot(signedInEmail);
       res.json({ state });
     }),
@@ -76,7 +76,7 @@ export function createApiRouter() {
         fullName: String(fullName ?? ''),
         password: String(password ?? ''),
       });
-      setSessionCookie(res, signedInEmail);
+      setSessionCookie(res, signedInEmail, req);
       const state = await readAuthStateSnapshot(signedInEmail);
       res.json({ state });
     }),
@@ -87,7 +87,7 @@ export function createApiRouter() {
     asyncRoute(async (req, res) => {
       const { email, fullName } = (req.body ?? {}) as { email?: string; fullName?: string };
       const signedInEmail = await dbGoogleAuth(String(email ?? ''), String(fullName ?? ''));
-      setSessionCookie(res, signedInEmail);
+      setSessionCookie(res, signedInEmail, req);
       const state = await readAuthStateSnapshot(signedInEmail);
       res.json({ state });
     }),
@@ -119,7 +119,7 @@ export function createApiRouter() {
         fullName: String(fullName ?? ''),
         password: String(password ?? ''),
       });
-      setSessionCookie(res, signedInEmail);
+      setSessionCookie(res, signedInEmail, req);
       const state = await readAuthStateSnapshot(signedInEmail);
       res.json({ state });
     }),
@@ -127,8 +127,8 @@ export function createApiRouter() {
 
   router.post(
     '/auth/signout',
-    asyncRoute(async (_req, res) => {
-      clearSessionCookie(res);
+    asyncRoute(async (req, res) => {
+      clearSessionCookie(res, req);
       const state = await readAuthStateSnapshot(null);
       res.json({ state });
     }),

@@ -97,20 +97,32 @@ export function getSessionEmail(req: Request): string | null {
   }
 }
 
-export function setSessionCookie(res: Response, email: string): void {
+function isHttpsRequest(req?: Request): boolean {
+  if (!req) return false;
+  if (req.secure) return true;
+  const forwarded = req.headers['x-forwarded-proto'];
+  if (typeof forwarded === 'string') {
+    return forwarded.split(',')[0].trim() === 'https';
+  }
+  return false;
+}
+
+export function setSessionCookie(res: Response, email: string, req?: Request): void {
   const token = createSessionToken(email);
   res.cookie(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
+    secure: isHttpsRequest(req),
     path: '/',
     maxAge: SESSION_MAX_AGE_MS,
   });
 }
 
-export function clearSessionCookie(res: Response): void {
+export function clearSessionCookie(res: Response, req?: Request): void {
   res.clearCookie(SESSION_COOKIE_NAME, {
     httpOnly: true,
     sameSite: 'lax',
+    secure: isHttpsRequest(req),
     path: '/',
   });
 }

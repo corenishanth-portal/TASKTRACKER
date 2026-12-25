@@ -34,9 +34,46 @@ export class HttpError extends Error {
   }
 }
 
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS system_bootstrap (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  admin_claimed BOOLEAN NOT NULL DEFAULT FALSE,
+  first_admin_email VARCHAR(254),
+  claimed_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS staff_allowlist (
+  email_normalized VARCHAR(254) PRIMARY KEY,
+  email_display VARCHAR(254) NOT NULL,
+  role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'incharge', 'employee')),
+  department VARCHAR(80) NOT NULL DEFAULT 'Operations',
+  is_important BOOLEAN NOT NULL DEFAULT FALSE,
+  added_by_email VARCHAR(254) NOT NULL,
+  added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  status VARCHAR(20) NOT NULL CHECK (status IN ('invited', 'active')),
+  user_id VARCHAR(128)
+);
+
+CREATE TABLE IF NOT EXISTS user_accounts (
+  email_normalized VARCHAR(254) PRIMARY KEY REFERENCES staff_allowlist(email_normalized) ON DELETE CASCADE,
+  uid VARCHAR(128) UNIQUE NOT NULL,
+  email_display VARCHAR(254) NOT NULL,
+  full_name VARCHAR(120) NOT NULL,
+  role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'incharge', 'employee')),
+  department VARCHAR(80) NOT NULL DEFAULT 'Operations',
+  is_important BOOLEAN NOT NULL DEFAULT FALSE,
+  auth_provider VARCHAR(20) NOT NULL CHECK (auth_provider IN ('password', 'google')),
+  password_hash TEXT,
+  salt TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+`;
+
 let pool: Pool | null = null;
 let lastDbError: string | null = null;
 let dbReady = false;
+let initInFlight: Promise<{ ok: boolean; error?: string }> | null = null;
 
 function isLocalHost(hostname: string): boolean {
   const normalized = hostname.toLowerCase();
@@ -78,6 +115,9 @@ function buildPoolConfig(overrideDatabase?: string): PoolConfig {
 
     return {
       connectionString: parsed.toString(),
+      max: 5,
+      idleTimeoutMillis: 10000,
+      connectionTimeoutMillis: 8000,
       ...(needsRemoteSsl ? { ssl: { rejectUnauthorized: false } } : {}),
     };
   }
@@ -89,6 +129,9 @@ function buildPoolConfig(overrideDatabase?: string): PoolConfig {
     user: process.env.PGUSER || 'postgres',
     password: process.env.PGPASSWORD || '',
     database: overrideDatabase || process.env.PGDATABASE || 'task_tracker',
+    max: 5,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 8000,
     ...(needsRemoteSsl ? { ssl: { rejectUnauthorized: false } } : {}),
   };
 }
@@ -131,40 +174,28 @@ function formatDbError(err: unknown): string {
   return pgErr?.message || 'Unable to connect to PostgreSQL.';
 }
 
-async function ensureDatabaseExists(): Promise<void> {
+async function createDatabaseIfMissing(): Promise<void> {
   const targetDb = getTargetDatabaseName();
   if (!/^[a-zA-Z0-9_]+$/.test(targetDb)) {
     throw new Error(`Invalid database name "${targetDb}". Use letters, numbers, and underscores only.`);
   }
-
-  const testPool = new Pool(buildPoolConfig());
+  const adminPool = new Pool(buildPoolConfig('postgres'));
   try {
-    await testPool.query('SELECT 1');
-  } catch (err) {
-    const pgErr = err as { code?: string };
-    if (pgErr?.code !== '3D000') {
-      throw err;
-    }
-    const adminPool = new Pool(buildPoolConfig('postgres'));
-    try {
-      const existing = await adminPool.query(
-        'SELECT 1 FROM pg_database WHERE datname = $1',
-        [targetDb],
-      );
-      if (existing.rowCount === 0) {
-        await adminPool.query(`CREATE DATABASE "${targetDb}"`);
-      }
-    } finally {
-      await adminPool.end();
+    const existing = await adminPool.query(
+      'SELECT 1 FROM pg_database WHERE datname = $1',
+      [targetDb],
+    );
+    if (existing.rowCount === 0) {
+      await adminPool.query(`CREATE DATABASE "${targetDb}"`);
     }
   } finally {
-    await testPool.end();
+    await adminPool.end();
   }
 }
 
 async function applySchema(client: PoolClient): Promise<void> {
   const schemaPath = path.resolve(process.cwd(), 'db', 'schema.sql');
-  const sql = fs.readFileSync(schemaPath, 'utf8');
+  const sql = fs.existsSync(schemaPath) ? fs.readFileSync(schemaPath, 'utf8') : SCHEMA_SQL;
   await client.query(sql);
 }
 
@@ -217,57 +248,96 @@ async function seedSuperAdmin(client: PoolClient): Promise<void> {
 }
 
 export async function initDatabase(): Promise<{ ok: boolean; error?: string }> {
-  try {
-    dotenv.config({ path: '.env.local', override: true });
-    dotenv.config({ override: false });
-
-    const rawUrl = process.env.DATABASE_URL?.trim();
-    if (rawUrl) {
-      if (rawUrl.includes('YOUR_DATABASE_PASSWORD') || rawUrl.includes('YOUR_POSTGRES_PASSWORD')) {
-        dbReady = false;
-        lastDbError = 'Replace YOUR_DATABASE_PASSWORD in .env.local with your Supabase database password, save the file, and click Retry.';
-        return { ok: false, error: lastDbError };
-      }
-      let parsed: URL;
-      try {
-        parsed = new URL(rawUrl);
-      } catch {
-        dbReady = false;
-        lastDbError = 'Invalid DATABASE_URL in .env.local. Expected format: postgresql://user:password@host:5432/postgres';
-        return { ok: false, error: lastDbError };
-      }
-      if (!/^postgres(ql)?:$/.test(parsed.protocol) || !parsed.hostname) {
-        dbReady = false;
-        lastDbError = 'Invalid DATABASE_URL in .env.local. It must start with postgresql:// (for example: DATABASE_URL="postgresql://...")';
-        return { ok: false, error: lastDbError };
-      }
-    }
-
-    if (pool) {
-      await pool.end();
-      pool = null;
-    }
-    await ensureDatabaseExists();
-    pool = new Pool(buildPoolConfig());
-    const client = await pool.connect();
-    try {
-      await applySchema(client);
-      await seedSuperAdmin(client);
-    } finally {
-      client.release();
-    }
-    dbReady = true;
-    lastDbError = null;
-    return { ok: true };
-  } catch (err) {
-    dbReady = false;
-    lastDbError = formatDbError(err);
-    if (pool) {
-      await pool.end().catch(() => {});
-      pool = null;
-    }
-    return { ok: false, error: lastDbError };
+  if (initInFlight) {
+    return initInFlight;
   }
+
+  initInFlight = (async () => {
+    try {
+      if (!process.env.VERCEL && fs.existsSync('.env.local')) {
+        dotenv.config({ path: '.env.local', override: true });
+      }
+      if (!process.env.VERCEL && fs.existsSync('.env')) {
+        dotenv.config({ override: false });
+      }
+
+      const rawUrl = process.env.DATABASE_URL?.trim();
+      if (process.env.VERCEL && !rawUrl && !process.env.PGHOST?.trim()) {
+        dbReady = false;
+        lastDbError =
+          'DATABASE_URL is not set in Vercel Environment Variables. Add DATABASE_URL in Vercel Project Settings → Environment Variables and redeploy.';
+        return { ok: false, error: lastDbError };
+      }
+
+      if (rawUrl) {
+        if (rawUrl.includes('YOUR_DATABASE_PASSWORD') || rawUrl.includes('YOUR_POSTGRES_PASSWORD')) {
+          dbReady = false;
+          lastDbError =
+            'Replace YOUR_DATABASE_PASSWORD in .env.local with your Supabase database password, save the file, and click Retry.';
+          return { ok: false, error: lastDbError };
+        }
+        let parsed: URL;
+        try {
+          parsed = new URL(rawUrl);
+        } catch {
+          dbReady = false;
+          lastDbError =
+            'Invalid DATABASE_URL in .env.local. Expected format: postgresql://user:password@host:5432/postgres';
+          return { ok: false, error: lastDbError };
+        }
+        if (!/^postgres(ql)?:$/.test(parsed.protocol) || !parsed.hostname) {
+          dbReady = false;
+          lastDbError =
+            'Invalid DATABASE_URL in .env.local. It must start with postgresql:// (for example: DATABASE_URL="postgresql://...")';
+          return { ok: false, error: lastDbError };
+        }
+      }
+
+      if (pool) {
+        await pool.end();
+        pool = null;
+      }
+
+      pool = new Pool(buildPoolConfig());
+      let client: PoolClient;
+      try {
+        client = await pool.connect();
+      } catch (err) {
+        const pgErr = err as { code?: string };
+        if (pgErr?.code === '3D000') {
+          await pool.end().catch(() => {});
+          pool = null;
+          await createDatabaseIfMissing();
+          pool = new Pool(buildPoolConfig());
+          client = await pool.connect();
+        } else {
+          throw err;
+        }
+      }
+
+      try {
+        await applySchema(client);
+        await seedSuperAdmin(client);
+      } finally {
+        client.release();
+      }
+      dbReady = true;
+      lastDbError = null;
+      return { ok: true };
+    } catch (err) {
+      dbReady = false;
+      lastDbError = formatDbError(err);
+      if (pool) {
+        await pool.end().catch(() => {});
+        pool = null;
+      }
+      return { ok: false, error: lastDbError };
+    } finally {
+      initInFlight = null;
+    }
+  })();
+
+  return initInFlight;
 }
 
 export function getDatabaseHealth(): { ok: boolean; database: string; error?: string } {
