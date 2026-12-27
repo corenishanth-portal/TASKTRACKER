@@ -1,3 +1,4 @@
+import type { ActivityLogEntry } from '../core/activityTypes';
 import { TaskTrackerAuthState, UserRole } from '../core/authEngine';
 import type { HomeWorkspaceState, TitleAccent, WorkPriority, WorkStatus } from '../core/workTypes';
 import type { TeamFormInput, WorkTeam } from '../core/teamTypes';
@@ -185,6 +186,9 @@ export async function createWorkItemApi(input: {
   priority?: WorkPriority;
   assignedToEmail?: string | null;
   dueDate?: string | null;
+  startAt?: string | null;
+  dueAt?: string | null;
+  autoComplete?: boolean;
 }): Promise<HomeWorkspaceState> {
   const data = await requestJson<{ workspace: HomeWorkspaceState }>('/api/works', {
     method: 'POST',
@@ -202,6 +206,9 @@ export async function updateWorkItemApi(
     priority?: WorkPriority;
     assignedToEmail?: string | null;
     dueDate?: string | null;
+    startAt?: string | null;
+    dueAt?: string | null;
+    autoComplete?: boolean;
   },
 ): Promise<HomeWorkspaceState> {
   const data = await requestJson<{ workspace: HomeWorkspaceState }>(
@@ -259,4 +266,22 @@ export async function deleteTeamApi(teamId: string): Promise<WorkTeam[]> {
     },
   );
   return data.teams;
+}
+
+export async function fetchActivityLogsApi(options?: {
+  category?: string;
+  limit?: number;
+}): Promise<ActivityLogEntry[]> {
+  const params = new URLSearchParams();
+  if (options?.category && options.category !== 'all') {
+    params.set('category', options.category);
+  }
+  if (options?.limit) {
+    params.set('limit', String(options.limit));
+  }
+  const qs = params.toString();
+  const data = await requestJson<{ logs: ActivityLogEntry[] }>(
+    `/api/activity${qs ? `?${qs}` : ''}`,
+  );
+  return Array.isArray(data.logs) ? data.logs : [];
 }

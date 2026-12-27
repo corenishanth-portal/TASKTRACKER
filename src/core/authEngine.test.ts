@@ -39,7 +39,7 @@ test('first admin bootstrap succeeds once and locks permanently afterward', () =
     nowIso: NOW,
   });
 
-  assert.equal(account.role, 'admin');
+  assert.equal(account.role, 'super_admin');
   assert.equal(account.emailNormalized, 'admin@corp.com');
   assert.equal(nextState.bootstrap.adminClaimed, true);
   assert.equal(canBootstrapFirstAdmin(nextState), false);
@@ -81,7 +81,7 @@ test('only emails added by admin can create accounts via email or Google', () =>
 
   const { nextState: invitedState } = authorizeStaffEmail(adminState, 'admin@corp.com', {
     email: 'lead@corp.com',
-    role: 'incharge',
+    role: 'lead',
     department: 'Logistics',
     isImportant: true,
     nowIso: NOW,
@@ -89,7 +89,7 @@ test('only emails added by admin can create accounts via email or Google', () =>
 
   const allowedGate = evaluateAccountCreation(invitedState, 'LEAD@corp.com');
   assert.equal(allowedGate.allowed, true);
-  assert.equal(allowedGate.allowlistEntry?.role, 'incharge');
+  assert.equal(allowedGate.allowlistEntry?.role, 'lead');
 
   const { nextState: createdState, account } = createAuthorizedAccount(invitedState, {
     email: 'lead@corp.com',
@@ -100,7 +100,7 @@ test('only emails added by admin can create accounts via email or Google', () =>
     nowIso: NOW,
   });
 
-  assert.equal(account.role, 'incharge');
+  assert.equal(account.role, 'lead');
   assert.equal(account.isImportant, true);
   assert.equal(createdState.allowlist['lead@corp.com'].status, 'active');
 });
@@ -137,11 +137,11 @@ test('non-admin roles cannot authorize or remove staff', () => {
       isImportant: false,
       nowIso: NOW,
     });
-  }, /only an admin/i);
+  }, /super admin or admin/i);
 
   assert.throws(() => {
     removeStaffMember(s3, 'worker@corp.com', 'admin@corp.com');
-  }, /only an admin/i);
+  }, /super admin or admin/i);
 });
 
 test('password authentication, password reset, role updates, and summary counts work accurately', () => {
@@ -186,10 +186,10 @@ test('password authentication, password reset, role updates, and summary counts 
   assert.equal(account.role, 'employee');
 
   const promoted = updateStaffMember(signedIn, 'admin@corp.com', 'emp@corp.com', {
-    role: 'incharge',
+    role: 'lead',
     isImportant: true,
   });
-  assert.equal(promoted.accounts['emp@corp.com'].role, 'incharge');
+  assert.equal(promoted.accounts['emp@corp.com'].role, 'lead');
   assert.equal(promoted.accounts['emp@corp.com'].isImportant, true);
 
   const summary = computeRoleSummary(promoted);
@@ -197,8 +197,9 @@ test('password authentication, password reset, role updates, and summary counts 
   assert.equal(summary.activeAccounts, 2);
   assert.equal(summary.pendingInvites, 0);
   assert.equal(summary.importantCount, 2);
-  assert.equal(summary.byRole.admin, 1);
-  assert.equal(summary.byRole.incharge, 1);
+  assert.equal(summary.byRole.super_admin, 1);
+  assert.equal(summary.byRole.admin, 0);
+  assert.equal(summary.byRole.lead, 1);
 });
 
 test('super admin seed authenticates with configured credentials and cannot be demoted or removed', async () => {
@@ -218,7 +219,7 @@ test('super admin seed authenticates with configured credentials and cannot be d
     computedHash,
     NOW,
   );
-  assert.equal(account.role, 'admin');
+  assert.equal(account.role, 'super_admin');
   assert.equal(account.emailNormalized, SUPER_ADMIN_EMAIL);
 
   const { nextState: withSecondAdmin } = authorizeStaffEmail(signedIn, SUPER_ADMIN_EMAIL, {
@@ -248,5 +249,5 @@ test('super admin seed authenticates with configured credentials and cannot be d
   const upgraded = ensureSuperAdminState(createEmptyAuthState());
   assert.equal(upgraded.changed, true);
   assert.equal(isSuperAdmin(upgraded.state, SUPER_ADMIN_EMAIL), true);
-  assert.equal(upgraded.state.accounts[SUPER_ADMIN_EMAIL]?.role, 'admin');
+  assert.equal(upgraded.state.accounts[SUPER_ADMIN_EMAIL]?.role, 'super_admin');
 });

@@ -40,10 +40,10 @@ export function ensureSuperAdminState(state: TaskTrackerAuthState): {
   const isAlreadyConfigured =
     state.bootstrap.adminClaimed &&
     state.bootstrap.firstAdminEmail === emailKey &&
-    existingAccount?.role === 'admin' &&
+    existingAccount?.role === 'super_admin' &&
     existingAccount?.isImportant &&
     Boolean(existingAccount?.passwordHash && existingAccount?.salt) &&
-    existingAllowlist?.role === 'admin' &&
+    existingAllowlist?.role === 'super_admin' &&
     existingAllowlist?.isImportant &&
     existingAllowlist?.status === 'active';
 
@@ -57,7 +57,7 @@ export function ensureSuperAdminState(state: TaskTrackerAuthState): {
     emailNormalized: emailKey,
     emailDisplay: existingAccount?.emailDisplay ?? SUPER_ADMIN_EMAIL,
     fullName: existingAccount?.fullName || SUPER_ADMIN_NAME,
-    role: 'admin' as const,
+    role: 'super_admin' as const,
     department: existingAccount?.department || 'Executive Management',
     isImportant: true,
     authProvider: existingAccount?.passwordHash ? existingAccount.authProvider : ('password' as const),
@@ -70,7 +70,7 @@ export function ensureSuperAdminState(state: TaskTrackerAuthState): {
   const seededAllowlist = {
     emailNormalized: emailKey,
     emailDisplay: existingAllowlist?.emailDisplay ?? SUPER_ADMIN_EMAIL,
-    role: 'admin' as const,
+    role: 'super_admin' as const,
     department: existingAllowlist?.department || 'Executive Management',
     isImportant: true,
     addedByEmail: existingAllowlist?.addedByEmail || emailKey,

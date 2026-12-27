@@ -20,10 +20,12 @@ import {
   dbUpdateWorkTitle,
   getDatabaseHealth,
   initDatabase,
+  readActivityLogsSnapshot,
   readAuthStateSnapshot,
   readHomeWorkspaceSnapshot,
   readTeamsSnapshot,
 } from './db.ts';
+import type { UserRole } from '../src/core/authEngine.ts';
 import type { TitleAccent, WorkPriority, WorkStatus } from '../src/core/workTypes.ts';
 import type { TeamAccent, TeamStatus } from '../src/core/teamTypes.ts';
 import { clearSessionCookie, getSessionEmail, setSessionCookie } from './session.ts';
@@ -153,13 +155,13 @@ export function createApiRouter() {
       const actorEmail = getSessionEmail(req);
       const { email, role, department, isImportant } = (req.body ?? {}) as {
         email?: string;
-        role?: 'admin' | 'incharge' | 'employee';
+        role?: UserRole;
         department?: string;
         isImportant?: boolean;
       };
       await dbAuthorizeStaff(actorEmail, {
         email: String(email ?? ''),
-        role: role as 'admin' | 'incharge' | 'employee',
+        role: role as UserRole,
         department: String(department ?? 'Operations'),
         isImportant: Boolean(isImportant),
       });
@@ -174,7 +176,7 @@ export function createApiRouter() {
       const actorEmail = getSessionEmail(req);
       const targetEmail = decodeURIComponent(String(req.params.email ?? ''));
       const patch = (req.body ?? {}) as {
-        role?: 'admin' | 'incharge' | 'employee';
+        role?: UserRole;
         department?: string;
         isImportant?: boolean;
       };
@@ -262,6 +264,9 @@ export function createApiRouter() {
         priority?: WorkPriority;
         assignedToEmail?: string | null;
         dueDate?: string | null;
+        startAt?: string | null;
+        dueAt?: string | null;
+        autoComplete?: boolean;
       };
       await dbCreateWorkItem(actorEmail, {
         titleId: String(body.titleId ?? ''),
@@ -271,6 +276,9 @@ export function createApiRouter() {
         priority: body.priority,
         assignedToEmail: body.assignedToEmail ?? null,
         dueDate: body.dueDate ?? null,
+        startAt: body.startAt ?? null,
+        dueAt: body.dueAt ?? null,
+        autoComplete: Boolean(body.autoComplete),
       });
       const workspace = await readHomeWorkspaceSnapshot(actorEmail);
       res.json({ workspace });
@@ -289,6 +297,9 @@ export function createApiRouter() {
         priority?: WorkPriority;
         assignedToEmail?: string | null;
         dueDate?: string | null;
+        startAt?: string | null;
+        dueAt?: string | null;
+        autoComplete?: boolean;
       };
       await dbUpdateWorkItem(actorEmail, workId, patch);
       const workspace = await readHomeWorkspaceSnapshot(actorEmail);
@@ -313,6 +324,17 @@ export function createApiRouter() {
       const actorEmail = getSessionEmail(req);
       const teams = await readTeamsSnapshot(actorEmail);
       res.json({ teams });
+    }),
+  );
+
+  router.get(
+    '/activity',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const category = typeof req.query.category === 'string' ? req.query.category : 'all';
+      const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 60;
+      const logs = await readActivityLogsSnapshot(actorEmail, { category, limit });
+      res.json({ logs });
     }),
   );
 
@@ -343,6 +365,17 @@ export function createApiRouter() {
     }),
   );
 
+  router.get(
+    '/activity',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const category = typeof req.query.category === 'string' ? req.query.category : 'all';
+      const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 60;
+      const logs = await readActivityLogsSnapshot(actorEmail, { category, limit });
+      res.json({ logs });
+    }),
+  );
+
   router.patch(
     '/teams/:id',
     asyncRoute(async (req, res) => {
@@ -363,6 +396,17 @@ export function createApiRouter() {
     }),
   );
 
+  router.get(
+    '/activity',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const category = typeof req.query.category === 'string' ? req.query.category : 'all';
+      const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 60;
+      const logs = await readActivityLogsSnapshot(actorEmail, { category, limit });
+      res.json({ logs });
+    }),
+  );
+
   router.delete(
     '/teams/:id',
     asyncRoute(async (req, res) => {
@@ -371,6 +415,17 @@ export function createApiRouter() {
       await dbDeleteTeam(actorEmail, teamId);
       const teams = await readTeamsSnapshot(actorEmail);
       res.json({ teams });
+    }),
+  );
+
+  router.get(
+    '/activity',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const category = typeof req.query.category === 'string' ? req.query.category : 'all';
+      const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 60;
+      const logs = await readActivityLogsSnapshot(actorEmail, { category, limit });
+      res.json({ logs });
     }),
   );
 

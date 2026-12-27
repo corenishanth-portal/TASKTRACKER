@@ -1,4 +1,30 @@
-export type UserRole = 'admin' | 'incharge' | 'employee';
+export type UserRole = 'super_admin' | 'admin' | 'lead' | 'employee';
+
+export const USER_ROLE_LABELS: Record<UserRole, string> = {
+  super_admin: 'Super Admin',
+  admin: 'Admin',
+  lead: 'Lead',
+  employee: 'Employee',
+};
+
+/** Normalizes incoming or legacy role values (mapping legacy "incharge" to "lead"). */
+export function normalizeUserRole(raw: unknown): UserRole | null {
+  if (raw === 'super_admin' || raw === 'admin' || raw === 'lead' || raw === 'employee') {
+    return raw;
+  }
+  if (raw === 'incharge') {
+    return 'lead';
+  }
+  return null;
+}
+
+export function isTopAdminRole(role: UserRole): boolean {
+  return role === 'super_admin' || role === 'admin';
+}
+
+export function canManageWorkspaceRole(role: UserRole): boolean {
+  return role === 'super_admin' || role === 'admin' || role === 'lead';
+}
 
 export type AuthProvider = 'password' | 'google';
 
@@ -88,7 +114,7 @@ export function canBootstrapFirstAdmin(state: TaskTrackerAuthState): boolean {
   if (state.bootstrap.adminClaimed) {
     return false;
   }
-  const hasAnyAdmin = Object.values(state.accounts).some((account) => account.role === 'admin');
+  const hasAnyAdmin = Object.values(state.accounts).some((account) => isTopAdminRole(account.role));
   return !hasAnyAdmin;
 }
 
@@ -100,8 +126,15 @@ export function getCurrentUser(state: TaskTrackerAuthState): UserAccount | null 
 }
 
 export function isSuperAdmin(state: TaskTrackerAuthState, email: string): boolean {
+  const normalized = normalizeEmail(email);
   const firstAdmin = state.bootstrap.firstAdminEmail;
-  return Boolean(firstAdmin && normalizeEmail(email) === normalizeEmail(firstAdmin));
+  if (firstAdmin && normalized === normalizeEmail(firstAdmin)) {
+    return true;
+  }
+  return (
+    state.accounts[normalized]?.role === 'super_admin' ||
+    state.allowlist[normalized]?.role === 'super_admin'
+  );
 }
 
 export function claimFirstAdmin(
@@ -139,7 +172,7 @@ export function claimFirstAdmin(
     emailNormalized,
     emailDisplay: input.email.trim(),
     fullName,
-    role: 'admin',
+    role: 'super_admin',
     department: 'Executive Management',
     isImportant: true,
     authProvider: input.authProvider,
@@ -152,7 +185,7 @@ export function claimFirstAdmin(
   const allowlistEntry: StaffAllowlistEntry = {
     emailNormalized,
     emailDisplay: input.email.trim(),
-    role: 'admin',
+    role: 'super_admin',
     department: 'Executive Management',
     isImportant: true,
     addedByEmail: emailNormalized,
@@ -193,8 +226,8 @@ export function authorizeStaffEmail(
   },
 ): { nextState: TaskTrackerAuthState; entry: StaffAllowlistEntry } {
   const actor = state.accounts[normalizeEmail(actorEmail)];
-  if (!actor || actor.role !== 'admin') {
-    throw new Error('Only an Admin can authorize staff emails.');
+  if (!actor || !isTopAdminRole(actor.role)) {
+    throw new Error('Only a Super Admin or Admin can authorize staff emails.');
   }
 
   const emailNormalized = normalizeEmail(input.email);
@@ -206,9 +239,17 @@ export function authorizeStaffEmail(
   const existingAllowlist = state.allowlist[emailNormalized];
   const existingAccount = state.accounts[emailNormalized];
 
-  if (existingAllowlist?.role === 'admin' && input.role !== 'admin') {
-    const activeAdmins = Object.values(state.accounts).filter((acc) => acc.role === 'admin');
-    if (existingAccount && activeAdmins.length <= 1) {
+  if (input.role === 'super_admin' && !isSuperAdmin(state, emailNormalized)) {
+    throw new Error('Only the bootstrapped Super Admin holds the Super Admin role.');
+  }
+
+  if (isSuperAdmin(state, emailNormalized) && input.role !== 'super_admin') {
+    throw new Error('Cannot demote the Super Admin account.');
+  }
+
+  if (isTopAdminRole(existingAllowlist?.role ?? 'employee') && !isTopAdminRole(input.role)) {
+    const activeTopAdmins = Object.values(state.accounts).filter((acc) => isTopAdminRole(acc.role));
+    if (existingAccount && activeTopAdmins.length <= 1) {
       throw new Error('Cannot demote the sole remaining Admin account.');
     }
   }
@@ -255,8 +296,8 @@ export function updateStaffMember(
   patch: { role?: UserRole; department?: string; isImportant?: boolean },
 ): TaskTrackerAuthState {
   const actor = state.accounts[normalizeEmail(actorEmail)];
-  if (!actor || actor.role !== 'admin') {
-    throw new Error('Only an Admin can update staff roles.');
+  if (!actor || !isTopAdminRole(actor.role)) {
+    throw new Error('Only a Super Admin or Admin can update staff roles.');
   }
 
   const targetKey = normalizeEmail(targetEmail);
@@ -268,12 +309,16 @@ export function updateStaffMember(
   const nextRole = patch.role ?? entry.role;
   const existingAccount = state.accounts[targetKey];
 
-  if (isSuperAdmin(state, targetKey) && nextRole !== 'admin') {
+  if (nextRole === 'super_admin' && !isSuperAdmin(state, targetKey)) {
+    throw new Error('Only the primary Super Admin holds the Super Admin role.');
+  }
+
+  if (isSuperAdmin(state, targetKey) && nextRole !== 'super_admin') {
     throw new Error('Cannot demote the Super Admin account.');
   }
 
-  if (entry.role === 'admin' && nextRole !== 'admin' && existingAccount) {
-    const adminCount = Object.values(state.accounts).filter((acc) => acc.role === 'admin').length;
+  if (isTopAdminRole(entry.role) && !isTopAdminRole(nextRole) && existingAccount) {
+    const adminCount = Object.values(state.accounts).filter((acc) => isTopAdminRole(acc.role)).length;
     if (adminCount <= 1) {
       throw new Error('Cannot demote the sole remaining Admin.');
     }
@@ -313,8 +358,8 @@ export function removeStaffMember(
 ): TaskTrackerAuthState {
   const actorKey = normalizeEmail(actorEmail);
   const actor = state.accounts[actorKey];
-  if (!actor || actor.role !== 'admin') {
-    throw new Error('Only an Admin can remove staff access.');
+  if (!actor || !isTopAdminRole(actor.role)) {
+    throw new Error('Only a Super Admin or Admin can remove staff access.');
   }
 
   const targetKey = normalizeEmail(targetEmail);
@@ -326,8 +371,8 @@ export function removeStaffMember(
   }
 
   const existingAccount = state.accounts[targetKey];
-  if (existingAccount?.role === 'admin') {
-    const adminCount = Object.values(state.accounts).filter((acc) => acc.role === 'admin').length;
+  if (existingAccount && isTopAdminRole(existingAccount.role)) {
+    const adminCount = Object.values(state.accounts).filter((acc) => isTopAdminRole(acc.role)).length;
     if (adminCount <= 1) {
       throw new Error('Cannot remove the sole remaining Admin.');
     }
@@ -567,8 +612,9 @@ export function signOutUser(state: TaskTrackerAuthState): TaskTrackerAuthState {
 export function computeRoleSummary(state: TaskTrackerAuthState): RoleSummary {
   const entries = Object.values(state.allowlist);
   const byRole: Record<UserRole, number> = {
+    super_admin: 0,
     admin: 0,
-    incharge: 0,
+    lead: 0,
     employee: 0,
   };
 
@@ -602,8 +648,8 @@ export function createSampleRosterState(
   adminCredentials: { passwordHash: string; salt: string },
 ): TaskTrackerAuthState {
   const base = createEmptyAuthState();
-  const { nextState: withAdmin } = claimFirstAdmin(base, {
-    email: 'admin@tasktracker.io',
+  const { nextState: withSuperAdmin } = claimFirstAdmin(base, {
+    email: 'superadmin@tasktracker.io',
     fullName: 'Elena Vance',
     authProvider: 'password',
     passwordHash: adminCredentials.passwordHash,
@@ -611,15 +657,23 @@ export function createSampleRosterState(
     nowIso,
   });
 
-  const { nextState: withLead } = authorizeStaffEmail(withAdmin, 'admin@tasktracker.io', {
-    email: 'incharge@tasktracker.io',
-    role: 'incharge',
+  const { nextState: withAdmin } = authorizeStaffEmail(withSuperAdmin, 'superadmin@tasktracker.io', {
+    email: 'admin@tasktracker.io',
+    role: 'admin',
+    department: 'Operations',
+    isImportant: true,
+    nowIso,
+  });
+
+  const { nextState: withLead } = authorizeStaffEmail(withAdmin, 'superadmin@tasktracker.io', {
+    email: 'lead@tasktracker.io',
+    role: 'lead',
     department: 'Field Operations',
     isImportant: true,
     nowIso,
   });
 
-  const { nextState: withEmp } = authorizeStaffEmail(withLead, 'admin@tasktracker.io', {
+  const { nextState: withEmp } = authorizeStaffEmail(withLead, 'superadmin@tasktracker.io', {
     email: 'employee@tasktracker.io',
     role: 'employee',
     department: 'Site Engineering',
@@ -627,13 +681,5 @@ export function createSampleRosterState(
     nowIso,
   });
 
-  const { nextState: withEmp2 } = authorizeStaffEmail(withEmp, 'admin@tasktracker.io', {
-    email: 'finance@tasktracker.io',
-    role: 'employee',
-    department: 'Quality Control',
-    isImportant: true,
-    nowIso,
-  });
-
-  return withEmp2;
+  return withEmp;
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   Database,
   Home,
   LogOut,
@@ -13,19 +14,23 @@ import {
   Users,
   UsersRound,
 } from 'lucide-react';
+import { ActivityModal } from './ActivityModal';
 import { BrandMark } from './BrandMark';
 import { HomeWorkspace } from './HomeWorkspace';
 import { LiquidNotchNav, type LiquidNavItem } from './LiquidNotchNav';
 import { TeamWorkspace } from './TeamWorkspace';
+import type { ActivityLogEntry } from '../core/activityTypes';
 import {
   StaffAllowlistEntry,
   TaskTrackerAuthState,
+  USER_ROLE_LABELS,
   UserAccount,
   UserRole,
   isSuperAdmin,
+  isTopAdminRole,
 } from '../core/authEngine';
 import type { WorkTeam } from '../core/teamTypes';
-import type { HomeWorkspaceState } from '../core/workTypes';
+import { type HomeWorkspaceState, computeWorkSummary } from '../core/workTypes';
 import {
   createTeamApi,
   createWorkItemApi,
@@ -33,6 +38,7 @@ import {
   deleteTeamApi,
   deleteWorkItemApi,
   deleteWorkTitleApi,
+  fetchActivityLogsApi,
   fetchTeamsApi,
   fetchWorkspaceApi,
   updateTeamApi,
@@ -60,12 +66,6 @@ interface RoleDashboardProps {
 type AppTab = 'home' | 'staffs' | 'team' | 'profile';
 type FilterTab = 'all' | UserRole | 'important';
 
-const ROLE_LABELS: Record<UserRole, string> = {
-  admin: 'Admin',
-  incharge: 'Incharge',
-  employee: 'Employee',
-};
-
 const TAB_TITLES: Record<AppTab, string> = {
   home: 'Task Tracker',
   staffs: 'Staffs',
@@ -91,6 +91,9 @@ export function RoleDashboard({
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
   const [teams, setTeams] = useState<WorkTeam[]>([]);
   const [loadingTeams, setLoadingTeams] = useState(true);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
+  const [loadingActivity, setLoadingActivity] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
   // Admin invite form state
@@ -101,14 +104,31 @@ export function RoleDashboard({
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
+  const loadActivityLogs = useCallback(async () => {
+    setLoadingActivity(true);
+    try {
+      const [nextLogs, nextWorkspace] = await Promise.all([
+        fetchActivityLogsApi({ limit: 80 }),
+        fetchWorkspaceApi(),
+      ]);
+      setActivityLogs(nextLogs);
+      setWorkspace(nextWorkspace);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Unable to load activity log.');
+    } finally {
+      setLoadingActivity(false);
+    }
+  }, []);
+
   const loadWorkspace = useCallback(async () => {
     setLoadingWorkspace(true);
     setLoadingTeams(true);
     setSyncError(null);
     try {
-      const [workspaceResult, teamsResult] = await Promise.allSettled([
+      const [workspaceResult, teamsResult, activityResult] = await Promise.allSettled([
         fetchWorkspaceApi(),
         fetchTeamsApi(),
+        fetchActivityLogsApi({ limit: 60 }),
       ]);
       const errors: string[] = [];
 
@@ -133,6 +153,10 @@ export function RoleDashboard({
         );
       }
 
+      if (activityResult.status === 'fulfilled') {
+        setActivityLogs(Array.isArray(activityResult.value) ? activityResult.value : []);
+      }
+
       if (errors.length > 0) {
         setSyncError(errors.join(' '));
       }
@@ -145,6 +169,32 @@ export function RoleDashboard({
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
+
+  // Periodically sync due auto-complete works with PostgreSQL
+  useEffect(() => {
+    const hasAutoCompleteDue = workspace.items.some(
+      (item) => item.autoComplete && item.status !== 'completed' && item.dueAt !== null,
+    );
+    if (!hasAutoCompleteDue) return;
+
+    const timerId = window.setInterval(async () => {
+      const now = Date.now();
+      const anyReached = workspace.items.some(
+        (item) =>
+          item.autoComplete &&
+          item.status !== 'completed' &&
+          item.dueAt !== null &&
+          new Date(item.dueAt).getTime() <= now,
+      );
+      if (anyReached) {
+        await loadActivityLogs();
+      }
+    }, 15000);
+
+    return () => window.clearInterval(timerId);
+  }, [workspace.items, loadActivityLogs]);
+
+  const workSummary = useMemo(() => computeWorkSummary(workspace), [workspace]);
 
   const staffEntries = useMemo(() => Object.values(authState.allowlist), [authState.allowlist]);
 
@@ -189,7 +239,7 @@ export function RoleDashboard({
         department: inviteDept,
         isImportant: inviteImportant,
       });
-      setFormSuccess(`Authorized ${inviteEmail.trim()} as ${ROLE_LABELS[inviteRole]}.`);
+      setFormSuccess(`Authorized ${inviteEmail.trim()} as ${USER_ROLE_LABELS[inviteRole]}.`);
       setInviteEmail('');
       setInviteImportant(false);
     } catch (err) {
@@ -226,7 +276,10 @@ export function RoleDashboard({
   };
 
   const currentUserIsSuperAdmin = isSuperAdmin(authState, currentUser.emailNormalized);
-  const currentUserRoleLabel = currentUserIsSuperAdmin ? 'Super Admin' : ROLE_LABELS[currentUser.role];
+  const currentUserRoleLabel = currentUserIsSuperAdmin
+    ? USER_ROLE_LABELS.super_admin
+    : USER_ROLE_LABELS[currentUser.role];
+  const isAdminActor = isTopAdminRole(currentUser.role);
   const initials = currentUser.fullName
     .split(/\s+/)
     .filter(Boolean)
@@ -238,9 +291,9 @@ export function RoleDashboard({
     <div className="relative flex h-dvh w-full max-w-full min-w-0 flex-col overflow-hidden bg-black text-white">
       {/* Top App Bar (fits both Mobile and PC) */}
       <header className="w-full min-w-0 shrink-0 border-b border-[#16181F] bg-black/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-        <div className="mx-auto flex w-full max-w-6xl min-w-0 items-center justify-between gap-2 px-4 py-3 sm:gap-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <BrandMark size={28} animated />
+        <div className="mx-auto flex w-full max-w-6xl min-w-0 items-center justify-between gap-2 px-4 py-2.5 sm:gap-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <BrandMark size={24} animated />
             <div className="min-w-0">
               <span className="block truncate text-sm font-semibold tracking-tight text-white sm:text-base">
                 {TAB_TITLES[activeTab]}
@@ -248,7 +301,25 @@ export function RoleDashboard({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActivityOpen(true);
+                void loadActivityLogs();
+              }}
+              aria-label="Open database activity and timing log"
+              title="Activity & Timing Log"
+              className="relative flex h-8 w-8 items-center justify-center rounded-full border border-[#222631] bg-[#0B0D11] text-[#22D3EE] transition hover:border-cyan-400/50 hover:bg-[#101622]"
+            >
+              <Activity className="h-3.5 w-3.5" />
+              {activityLogs.length > 0 && (
+                <span
+                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#06F2FF]"
+                  aria-hidden="true"
+                />
+              )}
+            </button>
             <div className="flex items-center gap-1.5 rounded-full border border-[#222631] bg-[#0B0D11] px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-white">
               <span className="h-1.5 w-1.5 rounded-full bg-[#06F2FF]" aria-hidden="true" />
               <span>{currentUserRoleLabel}</span>
@@ -292,6 +363,10 @@ export function RoleDashboard({
               authState={authState}
               workspace={workspace}
               loadingWorkspace={loadingWorkspace}
+              onOpenActivity={() => {
+                setActivityOpen(true);
+                void loadActivityLogs();
+              }}
               onCreateTitle={async (input) => {
                 setWorkspace(await createWorkTitleApi(input));
               }}
@@ -332,24 +407,28 @@ export function RoleDashboard({
                 </div>
 
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                  <div className="grid grid-cols-5 gap-1 rounded-xl border border-[#161922] bg-[#06070A] p-1 md:flex md:gap-1.5">
-                    {(['all', 'admin', 'incharge', 'employee', 'important'] as FilterTab[]).map((tab) => (
+                  <div className="flex flex-wrap gap-1 rounded-xl border border-[#161922] bg-[#06070A] p-1">
+                    {(['all', 'super_admin', 'admin', 'lead', 'employee', 'important'] as FilterTab[]).map((tab) => (
                       <button
                         key={tab}
                         type="button"
                         onClick={() => setFilterTab(tab)}
-                        className={`h-8 rounded-lg px-1.5 text-[11px] font-medium whitespace-nowrap transition sm:px-3 sm:text-xs ${
+                        className={`h-8 rounded-lg px-2 text-[11px] font-medium whitespace-nowrap transition sm:px-2.5 sm:text-xs ${
                           filterTab === tab
                             ? 'border border-[#262B37] bg-[#14171F] text-white'
                             : 'text-[#7D8596] hover:text-white'
                         }`}
                       >
-                        {tab === 'all' ? 'All' : tab === 'important' ? 'Important' : ROLE_LABELS[tab]}
+                        {tab === 'all'
+                          ? 'All'
+                          : tab === 'important'
+                            ? 'Important'
+                            : USER_ROLE_LABELS[tab]}
                       </button>
                     ))}
                   </div>
 
-                  {currentUser.role === 'admin' && (
+                  {isAdminActor && (
                     <button
                       type="button"
                       onClick={() => setShowInviteForm((prev) => !prev)}
@@ -363,7 +442,7 @@ export function RoleDashboard({
               </div>
 
               {/* Admin Authorize Staff Collapsible Form */}
-              {currentUser.role === 'admin' && showInviteForm && (
+              {isAdminActor && showInviteForm && (
                 <section className="animate-tab-enter rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-4 sm:p-5">
                   <div className="flex items-center gap-2.5">
                     <Shield className="h-4 w-4 text-white" />
@@ -399,7 +478,7 @@ export function RoleDashboard({
                           className="h-11 w-full rounded-xl border border-[#1E222B] bg-[#06070A] px-3 text-base text-white outline-none transition focus:border-white/50 sm:text-sm"
                         >
                           <option value="employee">Employee</option>
-                          <option value="incharge">Incharge</option>
+                          <option value="lead">Lead</option>
                           <option value="admin">Admin</option>
                         </select>
                       </div>
@@ -474,7 +553,9 @@ export function RoleDashboard({
                     const account = authState.accounts[entry.emailNormalized];
                     const isSelf = entry.emailNormalized === currentUser.emailNormalized;
                     const entryIsSuperAdmin = isSuperAdmin(authState, entry.emailNormalized);
-                    const entryRoleLabel = entryIsSuperAdmin ? 'Super Admin' : ROLE_LABELS[entry.role];
+                    const entryRoleLabel = entryIsSuperAdmin
+                      ? USER_ROLE_LABELS.super_admin
+                      : USER_ROLE_LABELS[entry.role];
 
                     return (
                       <div
@@ -502,7 +583,7 @@ export function RoleDashboard({
                           </div>
                         </div>
 
-                        {currentUser.role === 'admin' && (
+                        {isAdminActor && (
                           <div className="mt-3 flex items-center gap-2 border-t border-[#171A22] pt-3">
                             {entryIsSuperAdmin ? (
                               <div className="flex h-10 flex-1 items-center justify-center rounded-xl border border-[#1E222B] bg-[#06070A] px-3 text-xs font-medium text-white">
@@ -518,7 +599,7 @@ export function RoleDashboard({
                                 className="h-10 flex-1 rounded-xl border border-[#1E222B] bg-[#06070A] px-2.5 text-base text-white outline-none transition focus:border-white/50 sm:text-xs"
                               >
                                 <option value="admin">Admin</option>
-                                <option value="incharge">Incharge</option>
+                                <option value="lead">Lead</option>
                                 <option value="employee">Employee</option>
                               </select>
                             )}
@@ -633,6 +714,15 @@ export function RoleDashboard({
 
       {/* Bottom Liquid Notch Dock (always visible on both PC and Mobile) */}
       <LiquidNotchNav items={navItems} activeId={activeTab} onChange={setActiveTab} />
+
+      <ActivityModal
+        isOpen={activityOpen}
+        logs={activityLogs}
+        workSummary={workSummary}
+        loading={loadingActivity}
+        onClose={() => setActivityOpen(false)}
+        onRefresh={loadActivityLogs}
+      />
     </div>
   );
 }

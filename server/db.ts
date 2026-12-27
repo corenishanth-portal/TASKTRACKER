@@ -10,25 +10,31 @@ import {
   type TaskTrackerAuthState,
   type UserAccount,
   type UserRole,
+  USER_ROLE_LABELS,
+  canManageWorkspaceRole,
   createEmptyAuthState,
   isSuperAdmin,
+  isTopAdminRole,
   isValidEmail,
   normalizeEmail,
+  normalizeUserRole,
   validatePasswordStrength,
 } from '../src/core/authEngine.ts';
-import type {
-  HomeWorkspaceState,
-  TitleAccent,
-  WorkItem,
-  WorkPriority,
-  WorkStatus,
-  WorkTitle,
+import {
+  type HomeWorkspaceState,
+  type TitleAccent,
+  type WorkItem,
+  type WorkPriority,
+  type WorkStatus,
+  type WorkTitle,
+  evaluateWorkTiming,
 } from '../src/core/workTypes.ts';
 import {
   type TeamFormInput,
   type WorkTeam,
   validateTeamInput,
 } from '../src/core/teamTypes.ts';
+import type { ActivityCategory, ActivityLogEntry } from '../src/core/activityTypes.ts';
 import {
   generateSaltHex,
   hashPasswordWithSalt,
@@ -63,7 +69,7 @@ ALTER TABLE system_bootstrap
 CREATE TABLE IF NOT EXISTS staff_allowlist (
   email_normalized VARCHAR(254) PRIMARY KEY,
   email_display VARCHAR(254) NOT NULL,
-  role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'incharge', 'employee')),
+  role VARCHAR(20) NOT NULL CHECK (role IN ('super_admin', 'admin', 'lead', 'employee')),
   department VARCHAR(80) NOT NULL DEFAULT 'Operations',
   is_important BOOLEAN NOT NULL DEFAULT FALSE,
   added_by_email VARCHAR(254) NOT NULL,
@@ -77,7 +83,7 @@ CREATE TABLE IF NOT EXISTS user_accounts (
   uid VARCHAR(128) UNIQUE NOT NULL,
   email_display VARCHAR(254) NOT NULL,
   full_name VARCHAR(120) NOT NULL,
-  role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'incharge', 'employee')),
+  role VARCHAR(20) NOT NULL CHECK (role IN ('super_admin', 'admin', 'lead', 'employee')),
   department VARCHAR(80) NOT NULL DEFAULT 'Operations',
   is_important BOOLEAN NOT NULL DEFAULT FALSE,
   auth_provider VARCHAR(20) NOT NULL CHECK (auth_provider IN ('password', 'google')),
@@ -86,6 +92,50 @@ CREATE TABLE IF NOT EXISTS user_accounts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   last_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+DO $$
+DECLARE
+  rec RECORD;
+BEGIN
+  FOR rec IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'staff_allowlist'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) ILIKE '%role%'
+  LOOP
+    EXECUTE format('ALTER TABLE staff_allowlist DROP CONSTRAINT IF EXISTS %I', rec.conname);
+  END LOOP;
+
+  FOR rec IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'user_accounts'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) ILIKE '%role%'
+  LOOP
+    EXECUTE format('ALTER TABLE user_accounts DROP CONSTRAINT IF EXISTS %I', rec.conname);
+  END LOOP;
+END $$;
+
+UPDATE staff_allowlist SET role = 'lead' WHERE role = 'incharge';
+UPDATE user_accounts SET role = 'lead' WHERE role = 'incharge';
+
+UPDATE staff_allowlist
+SET role = 'super_admin'
+WHERE email_normalized = (SELECT first_admin_email FROM system_bootstrap WHERE id = 1);
+
+UPDATE user_accounts
+SET role = 'super_admin'
+WHERE email_normalized = (SELECT first_admin_email FROM system_bootstrap WHERE id = 1);
+
+ALTER TABLE staff_allowlist
+  ADD CONSTRAINT staff_allowlist_role_check
+  CHECK (role IN ('super_admin', 'admin', 'lead', 'employee'));
+
+ALTER TABLE user_accounts
+  ADD CONSTRAINT user_accounts_role_check
+  CHECK (role IN ('super_admin', 'admin', 'lead', 'employee'));
 
 CREATE TABLE IF NOT EXISTS work_titles (
   id TEXT PRIMARY KEY,
@@ -105,6 +155,10 @@ CREATE TABLE IF NOT EXISTS work_items (
   priority VARCHAR(20) NOT NULL DEFAULT 'medium' CHECK (priority IN ('low', 'medium', 'high')),
   assigned_to_email VARCHAR(254),
   due_date VARCHAR(32),
+  start_at TIMESTAMPTZ,
+  due_at TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  auto_complete BOOLEAN NOT NULL DEFAULT FALSE,
   created_by_email VARCHAR(254) NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -112,6 +166,18 @@ CREATE TABLE IF NOT EXISTS work_items (
 
 ALTER TABLE work_items
   DROP COLUMN IF EXISTS budget;
+
+ALTER TABLE work_items
+  ADD COLUMN IF NOT EXISTS start_at TIMESTAMPTZ;
+
+ALTER TABLE work_items
+  ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ;
+
+ALTER TABLE work_items
+  ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
+
+ALTER TABLE work_items
+  ADD COLUMN IF NOT EXISTS auto_complete BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS teams (
   id TEXT PRIMARY KEY,
@@ -132,6 +198,24 @@ CREATE TABLE IF NOT EXISTS team_members (
   added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (team_id, staff_email)
 );
+
+CREATE TABLE IF NOT EXISTS activity_logs (
+  id TEXT PRIMARY KEY,
+  category VARCHAR(24) NOT NULL CHECK (category IN ('work', 'title', 'team', 'staff', 'auth')),
+  action VARCHAR(64) NOT NULL,
+  summary TEXT NOT NULL,
+  entity_type VARCHAR(32) NOT NULL,
+  entity_id TEXT,
+  entity_name VARCHAR(160),
+  actor_email VARCHAR(254) NOT NULL,
+  actor_name VARCHAR(120) NOT NULL DEFAULT '',
+  actor_role VARCHAR(20) NOT NULL DEFAULT 'employee',
+  target_email VARCHAR(254),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_logs_created_at
+  ON activity_logs (created_at DESC);
 `;
 
 let pool: Pool | null = null;
@@ -282,9 +366,9 @@ async function seedSuperAdmin(client: PoolClient): Promise<void> {
     await client.query(
       `INSERT INTO staff_allowlist (
          email_normalized, email_display, role, department, is_important, added_by_email, status, user_id
-       ) VALUES ($1, $2, 'admin', 'Executive Management', TRUE, $1, 'active', $3)
+       ) VALUES ($1, $2, 'super_admin', 'Executive Management', TRUE, $1, 'active', $3)
        ON CONFLICT (email_normalized) DO UPDATE
-       SET role = 'admin',
+       SET role = 'super_admin',
            is_important = TRUE,
            status = 'active',
            user_id = COALESCE(staff_allowlist.user_id, EXCLUDED.user_id)`,
@@ -295,9 +379,9 @@ async function seedSuperAdmin(client: PoolClient): Promise<void> {
       `INSERT INTO user_accounts (
          email_normalized, uid, email_display, full_name, role, department, is_important,
          auth_provider, password_hash, salt
-       ) VALUES ($1, $2, $3, $4, 'admin', 'Executive Management', TRUE, 'password', $5, $6)
+       ) VALUES ($1, $2, $3, $4, 'super_admin', 'Executive Management', TRUE, 'password', $5, $6)
        ON CONFLICT (email_normalized) DO UPDATE
-       SET role = 'admin',
+       SET role = 'super_admin',
            is_important = TRUE,
            password_hash = COALESCE(user_accounts.password_hash, EXCLUDED.password_hash),
            salt = COALESCE(user_accounts.salt, EXCLUDED.salt)`,
@@ -320,15 +404,15 @@ async function seedSuperAdmin(client: PoolClient): Promise<void> {
            ON CONFLICT (id) DO NOTHING`,
           [emailKey],
         );
-        await client.query(
-          `INSERT INTO work_items (
-             id, title_id, work_name, details, status, priority, assigned_to_email, created_by_email
-           ) VALUES
-             ('work_starter_1', 'title_operations', 'Staff Roster & Role Setup', 'Review allowlist roles for Incharges and Employees.', 'in_progress', 'high', $1, $1),
-             ('work_starter_2', 'title_milestones', 'Q1 Delivery Plan', 'Confirm initial project milestone schedule and team responsibilities.', 'pending', 'medium', $1, $1)
-           ON CONFLICT (id) DO NOTHING`,
-          [emailKey],
-        );
+    await client.query(
+      `INSERT INTO work_items (
+         id, title_id, work_name, details, status, priority, assigned_to_email, start_at, due_at, due_date, created_by_email
+       ) VALUES
+         ('work_starter_1', 'title_operations', 'Staff Roster & Role Setup', 'Review allowlist roles for Leads and Employees.', 'in_progress', 'high', $1, NOW(), NOW() + INTERVAL '1 day', TO_CHAR(NOW() + INTERVAL '1 day', 'YYYY-MM-DD'), $1),
+         ('work_starter_2', 'title_milestones', 'Q1 Delivery Plan', 'Confirm initial project milestone schedule and team responsibilities.', 'pending', 'medium', $1, NULL, NOW() + INTERVAL '3 days', TO_CHAR(NOW() + INTERVAL '3 days', 'YYYY-MM-DD'), $1)
+       ON CONFLICT (id) DO NOTHING`,
+      [emailKey],
+    );
       }
       await client.query('UPDATE system_bootstrap SET home_seeded = TRUE WHERE id = 1');
     } else {
@@ -343,6 +427,21 @@ async function seedSuperAdmin(client: PoolClient): Promise<void> {
          SET work_name = 'Q1 Delivery Plan',
              details = 'Confirm initial project milestone schedule and team responsibilities.'
          WHERE id = 'work_starter_2' AND work_name = 'Q1 Resource Budget Plan'`,
+      );
+    }
+
+    const existingLogs = await client.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS count FROM activity_logs',
+    );
+    if (Number(existingLogs.rows[0]?.count || 0) === 0) {
+      await client.query(
+        `INSERT INTO activity_logs (
+           id, category, action, summary, entity_type, entity_id, entity_name, actor_email, actor_name, actor_role
+         ) VALUES (
+           $1, 'staff', 'workspace_initialized', 'Database activity stream connected for Super Admin, Admin, Lead, and Employee tiers.',
+           'system', 'bootstrap', 'Task Tracker', $2, $3, 'super_admin'
+         )`,
+        [`act_${crypto.randomUUID().slice(0, 12)}`, emailKey, SUPER_ADMIN_NAME],
       );
     }
 
@@ -663,6 +762,15 @@ export async function dbSignInWithPassword(email: string, password: string): Pro
       'UPDATE user_accounts SET last_login_at = NOW() WHERE email_normalized = $1',
       [normalized],
     );
+    await recordActivity(client, {
+      category: 'auth',
+      action: 'user_signed_in',
+      summary: `${normalized} signed in with password.`,
+      entityType: 'user_account',
+      entityId: normalized,
+      entityName: normalized,
+      actorEmail: normalized,
+    });
     return normalized;
   });
 }
@@ -743,6 +851,18 @@ export async function dbCreateAuthorizedAccount(input: {
       [normalized, uid],
     );
 
+    await recordActivity(client, {
+      category: 'auth',
+      action: 'account_created',
+      summary: `${fullName} (${normalized}) activated ${USER_ROLE_LABELS[entry.role]} account.`,
+      entityType: 'user_account',
+      entityId: uid,
+      entityName: fullName,
+      actorEmail: normalized,
+      actorName: fullName,
+      actorRole: entry.role,
+    });
+
     return normalized;
   });
 }
@@ -763,6 +883,15 @@ export async function dbGoogleAuth(email: string, fullName: string): Promise<str
         'UPDATE user_accounts SET last_login_at = NOW() WHERE email_normalized = $1',
         [normalized],
       );
+      await recordActivity(client, {
+        category: 'auth',
+        action: 'user_signed_in',
+        summary: `${normalized} signed in with Google.`,
+        entityType: 'user_account',
+        entityId: normalized,
+        entityName: normalized,
+        actorEmail: normalized,
+      });
       return normalized;
     }
 
@@ -781,7 +910,7 @@ export async function dbGoogleAuth(email: string, fullName: string): Promise<str
     if (!entry) {
       throw new HttpError(
         403,
-        'This email has not been authorized by an Admin. Ask your Admin to add it first.',
+        'This email has not been authorized by a Super Admin or Admin. Ask them to add it first.',
       );
     }
 
@@ -802,6 +931,18 @@ export async function dbGoogleAuth(email: string, fullName: string): Promise<str
        WHERE email_normalized = $1`,
       [normalized, uid],
     );
+
+    await recordActivity(client, {
+      category: 'auth',
+      action: 'account_created',
+      summary: `${displayName} (${normalized}) joined via Google as ${USER_ROLE_LABELS[entry.role]}.`,
+      entityType: 'user_account',
+      entityId: uid,
+      entityName: displayName,
+      actorEmail: normalized,
+      actorName: displayName,
+      actorRole: entry.role,
+    });
 
     return normalized;
   });
@@ -829,6 +970,15 @@ export async function dbResetPassword(email: string, newPassword: string): Promi
     if ((updated.rowCount ?? 0) === 0) {
       throw new HttpError(404, 'No active account found for that email address.');
     }
+    await recordActivity(client, {
+      category: 'auth',
+      action: 'password_reset',
+      summary: `Password updated for ${normalized}.`,
+      entityType: 'user_account',
+      entityId: normalized,
+      entityName: normalized,
+      actorEmail: normalized,
+    });
   });
 }
 
@@ -876,7 +1026,7 @@ export async function dbClaimFirstAdmin(input: {
     await client.query(
       `INSERT INTO staff_allowlist (
          email_normalized, email_display, role, department, is_important, added_by_email, status, user_id
-       ) VALUES ($1, $2, 'admin', 'Executive Management', TRUE, $1, 'active', $3)`,
+       ) VALUES ($1, $2, 'super_admin', 'Executive Management', TRUE, $1, 'active', $3)`,
       [normalized, input.email.trim(), uid],
     );
 
@@ -884,15 +1034,115 @@ export async function dbClaimFirstAdmin(input: {
       `INSERT INTO user_accounts (
          email_normalized, uid, email_display, full_name, role, department, is_important,
          auth_provider, password_hash, salt
-       ) VALUES ($1, $2, $3, $4, 'admin', 'Executive Management', TRUE, 'password', $5, $6)`,
+       ) VALUES ($1, $2, $3, $4, 'super_admin', 'Executive Management', TRUE, 'password', $5, $6)`,
       [normalized, uid, input.email.trim(), fullName, hash, salt],
     );
+
+    await recordActivity(client, {
+      category: 'auth',
+      action: 'first_admin_claimed',
+      summary: `${fullName} (${normalized}) claimed the Super Admin lock.`,
+      entityType: 'user_account',
+      entityId: uid,
+      entityName: fullName,
+      actorEmail: normalized,
+      actorName: fullName,
+      actorRole: 'super_admin',
+    });
 
     return normalized;
   });
 }
 
-async function assertCallerIsAdmin(client: PoolClient, actorEmail: string | null): Promise<string> {
+async function recordActivity(
+  client: PoolClient,
+  input: {
+    category: ActivityCategory;
+    action: string;
+    summary: string;
+    entityType: string;
+    entityId?: string | null;
+    entityName?: string | null;
+    actorEmail: string;
+    actorName?: string;
+    actorRole?: string;
+    targetEmail?: string | null;
+  },
+): Promise<void> {
+  let actorName = input.actorName ?? '';
+  let actorRole = input.actorRole ?? '';
+
+  if ((!actorName || !actorRole) && input.actorEmail && input.actorEmail !== 'system') {
+    const res = await client.query<{ full_name: string; role: string }>(
+      'SELECT full_name, role FROM user_accounts WHERE email_normalized = $1',
+      [normalizeEmail(input.actorEmail)],
+    );
+    const row = res.rows[0];
+    if (row) {
+      actorName = actorName || row.full_name;
+      actorRole = actorRole || row.role;
+    }
+  }
+
+  await client.query(
+    `INSERT INTO activity_logs (
+       id, category, action, summary, entity_type, entity_id, entity_name,
+       actor_email, actor_name, actor_role, target_email
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [
+      `act_${crypto.randomUUID().slice(0, 12)}`,
+      input.category,
+      input.action,
+      input.summary.slice(0, 400),
+      input.entityType,
+      input.entityId ?? null,
+      input.entityName ? input.entityName.slice(0, 160) : null,
+      input.actorEmail,
+      (actorName || input.actorEmail).slice(0, 120),
+      actorRole || 'employee',
+      input.targetEmail ? normalizeEmail(input.targetEmail) : null,
+    ],
+  );
+}
+
+async function syncTimedWorkCompletions(client: PoolClient): Promise<void> {
+  const completedRes = await client.query<{
+    id: string;
+    work_name: string;
+    due_at: Date;
+    assigned_to_email: string | null;
+  }>(
+    `UPDATE work_items
+     SET status = 'completed',
+         completed_at = COALESCE(completed_at, due_at, NOW()),
+         updated_at = NOW()
+     WHERE auto_complete = TRUE
+       AND status <> 'completed'
+       AND due_at IS NOT NULL
+       AND due_at <= NOW()
+     RETURNING id, work_name, due_at, assigned_to_email`,
+  );
+
+  for (const row of completedRes.rows) {
+    await recordActivity(client, {
+      category: 'work',
+      action: 'work_auto_completed',
+      summary: `Completed automatically at scheduled timing: "${row.work_name}".`,
+      entityType: 'work_item',
+      entityId: row.id,
+      entityName: row.work_name,
+      actorEmail: 'system',
+      actorName: 'Timing Engine',
+      actorRole: 'super_admin',
+      targetEmail: row.assigned_to_email,
+    });
+  }
+}
+
+async function assertCallerIsAdmin(
+  client: PoolClient,
+  actorEmail: string | null,
+): Promise<{ email: string; role: UserRole }> {
   if (!actorEmail) {
     throw new HttpError(401, 'Sign in required.');
   }
@@ -901,14 +1151,11 @@ async function assertCallerIsAdmin(client: PoolClient, actorEmail: string | null
     'SELECT role FROM user_accounts WHERE email_normalized = $1',
     [normalized],
   );
-  if (res.rows[0]?.role !== 'admin') {
-    throw new HttpError(403, 'Only an Admin can perform this action.');
+  const row = res.rows[0];
+  if (!row || !isTopAdminRole(row.role)) {
+    throw new HttpError(403, 'Only a Super Admin or Admin can perform this action.');
   }
-  return normalized;
-}
-
-function isValidRole(role: unknown): role is UserRole {
-  return role === 'admin' || role === 'incharge' || role === 'employee';
+  return { email: normalized, role: row.role };
 }
 
 export async function dbAuthorizeStaff(
@@ -919,7 +1166,8 @@ export async function dbAuthorizeStaff(
   if (!isValidEmail(targetKey)) {
     throw new HttpError(400, 'Enter a valid staff email address.');
   }
-  if (!isValidRole(input.role)) {
+  const parsedRole = normalizeUserRole(input.role);
+  if (!parsedRole) {
     throw new HttpError(400, 'Invalid role.');
   }
   const department = input.department.trim() || 'Operations';
@@ -930,8 +1178,12 @@ export async function dbAuthorizeStaff(
       'SELECT first_admin_email FROM system_bootstrap WHERE id = 1',
     );
     const firstAdmin = bootRes.rows[0]?.first_admin_email;
+    const isTargetSuperAdmin = Boolean(firstAdmin && normalizeEmail(firstAdmin) === targetKey);
 
-    if (firstAdmin && normalizeEmail(firstAdmin) === targetKey && input.role !== 'admin') {
+    if (parsedRole === 'super_admin' && !isTargetSuperAdmin) {
+      throw new HttpError(400, 'Only the bootstrapped Super Admin holds the Super Admin role.');
+    }
+    if (isTargetSuperAdmin && parsedRole !== 'super_admin') {
       throw new HttpError(400, 'Cannot demote the Super Admin account.');
     }
 
@@ -941,9 +1193,9 @@ export async function dbAuthorizeStaff(
     );
     const existingAccount = accountRes.rows[0];
 
-    if (existingAccount?.role === 'admin' && input.role !== 'admin') {
+    if (existingAccount && isTopAdminRole(existingAccount.role) && !isTopAdminRole(parsedRole)) {
       const countRes = await client.query<{ count: string }>(
-        "SELECT COUNT(*)::text AS count FROM user_accounts WHERE role = 'admin'",
+        "SELECT COUNT(*)::text AS count FROM user_accounts WHERE role IN ('super_admin', 'admin')",
       );
       if (Number(countRes.rows[0]?.count || 0) <= 1) {
         throw new HttpError(400, 'Cannot demote the sole remaining Admin account.');
@@ -962,10 +1214,10 @@ export async function dbAuthorizeStaff(
       [
         targetKey,
         input.email.trim(),
-        input.role,
+        parsedRole,
         department,
         Boolean(input.isImportant),
-        actor,
+        actor.email,
         existingAccount ? 'active' : 'invited',
         existingAccount?.uid ?? null,
       ],
@@ -976,9 +1228,21 @@ export async function dbAuthorizeStaff(
         `UPDATE user_accounts
          SET role = $2, department = $3, is_important = $4
          WHERE email_normalized = $1`,
-        [targetKey, input.role, department, Boolean(input.isImportant)],
+        [targetKey, parsedRole, department, Boolean(input.isImportant)],
       );
     }
+
+    await recordActivity(client, {
+      category: 'staff',
+      action: 'staff_authorized',
+      summary: `Authorized ${input.email.trim()} as ${USER_ROLE_LABELS[parsedRole]} (${department}).`,
+      entityType: 'staff',
+      entityId: targetKey,
+      entityName: input.email.trim(),
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      targetEmail: targetKey,
+    });
   });
 }
 
@@ -988,12 +1252,13 @@ export async function dbUpdateStaffMember(
   patch: { role?: UserRole; department?: string; isImportant?: boolean },
 ): Promise<void> {
   const targetKey = normalizeEmail(targetEmail);
-  if (patch.role !== undefined && !isValidRole(patch.role)) {
+  const patchRole = patch.role !== undefined ? normalizeUserRole(patch.role) : undefined;
+  if (patch.role !== undefined && !patchRole) {
     throw new HttpError(400, 'Invalid role.');
   }
 
   await withTransaction(async (client) => {
-    await assertCallerIsAdmin(client, actorEmail);
+    const actor = await assertCallerIsAdmin(client, actorEmail);
 
     const entryRes = await client.query<{
       role: UserRole;
@@ -1012,9 +1277,15 @@ export async function dbUpdateStaffMember(
       'SELECT first_admin_email FROM system_bootstrap WHERE id = 1',
     );
     const firstAdmin = bootRes.rows[0]?.first_admin_email;
-    const nextRole = patch.role ?? entry.role;
+    const isTargetSuperAdmin = Boolean(
+      (firstAdmin && normalizeEmail(firstAdmin) === targetKey) || entry.role === 'super_admin',
+    );
+    const nextRole = patchRole ?? entry.role;
 
-    if (firstAdmin && normalizeEmail(firstAdmin) === targetKey && nextRole !== 'admin') {
+    if (nextRole === 'super_admin' && !isTargetSuperAdmin) {
+      throw new HttpError(400, 'Only the primary Super Admin holds the Super Admin role.');
+    }
+    if (isTargetSuperAdmin && nextRole !== 'super_admin') {
       throw new HttpError(400, 'Cannot demote the Super Admin account.');
     }
 
@@ -1022,9 +1293,9 @@ export async function dbUpdateStaffMember(
       'SELECT 1 FROM user_accounts WHERE email_normalized = $1',
       [targetKey],
     );
-    if (entry.role === 'admin' && nextRole !== 'admin' && (existingAccount.rowCount ?? 0) > 0) {
+    if (isTopAdminRole(entry.role) && !isTopAdminRole(nextRole) && (existingAccount.rowCount ?? 0) > 0) {
       const countRes = await client.query<{ count: string }>(
-        "SELECT COUNT(*)::text AS count FROM user_accounts WHERE role = 'admin'",
+        "SELECT COUNT(*)::text AS count FROM user_accounts WHERE role IN ('super_admin', 'admin')",
       );
       if (Number(countRes.rows[0]?.count || 0) <= 1) {
         throw new HttpError(400, 'Cannot demote the sole remaining Admin.');
@@ -1050,6 +1321,20 @@ export async function dbUpdateStaffMember(
         [targetKey, nextRole, nextDepartment, nextImportant],
       );
     }
+
+    await recordActivity(client, {
+      category: 'staff',
+      action: 'staff_updated',
+      summary: `Updated ${targetKey}: ${USER_ROLE_LABELS[nextRole]} · ${nextDepartment}${
+        nextImportant ? ' · Important' : ''
+      }.`,
+      entityType: 'staff',
+      entityId: targetKey,
+      entityName: targetKey,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      targetEmail: targetKey,
+    });
   });
 }
 
@@ -1058,7 +1343,7 @@ export async function dbRemoveStaffMember(actorEmail: string | null, targetEmail
 
   await withTransaction(async (client) => {
     const actor = await assertCallerIsAdmin(client, actorEmail);
-    if (targetKey === actor) {
+    if (targetKey === actor.email) {
       throw new HttpError(400, 'You cannot remove your own active Admin account.');
     }
 
@@ -1066,27 +1351,20 @@ export async function dbRemoveStaffMember(actorEmail: string | null, targetEmail
       'SELECT first_admin_email FROM system_bootstrap WHERE id = 1',
     );
     const firstAdmin = bootRes.rows[0]?.first_admin_email;
-    const stateShim = {
-      bootstrap: {
-        adminClaimed: true,
-        firstAdminEmail: firstAdmin ?? null,
-        claimedAt: null,
-      },
-      allowlist: {},
-      accounts: {},
-      currentUserEmail: null,
-    };
-    if (isSuperAdmin(stateShim, targetKey)) {
-      throw new HttpError(400, 'Cannot remove the Super Admin account.');
-    }
-
     const existingAcc = await client.query<{ role: UserRole }>(
       'SELECT role FROM user_accounts WHERE email_normalized = $1',
       [targetKey],
     );
-    if (existingAcc.rows[0]?.role === 'admin') {
+    if (
+      (firstAdmin && normalizeEmail(firstAdmin) === targetKey) ||
+      existingAcc.rows[0]?.role === 'super_admin'
+    ) {
+      throw new HttpError(400, 'Cannot remove the Super Admin account.');
+    }
+
+    if (existingAcc.rows[0] && isTopAdminRole(existingAcc.rows[0].role)) {
       const countRes = await client.query<{ count: string }>(
-        "SELECT COUNT(*)::text AS count FROM user_accounts WHERE role = 'admin'",
+        "SELECT COUNT(*)::text AS count FROM user_accounts WHERE role IN ('super_admin', 'admin')",
       );
       if (Number(countRes.rows[0]?.count || 0) <= 1) {
         throw new HttpError(400, 'Cannot remove the sole remaining Admin.');
@@ -1105,6 +1383,17 @@ export async function dbRemoveStaffMember(actorEmail: string | null, targetEmail
     }
 
     await client.query('DELETE FROM staff_allowlist WHERE email_normalized = $1', [targetKey]);
+    await recordActivity(client, {
+      category: 'staff',
+      action: 'staff_removed',
+      summary: `Removed ${targetKey} from authorized roster.`,
+      entityType: 'staff',
+      entityId: targetKey,
+      entityName: targetKey,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      targetEmail: targetKey,
+    });
   });
 }
 
@@ -1139,11 +1428,21 @@ async function assertSignedInAccount(client: PoolClient, actorEmail: string | nu
   return { email: normalized, role: row.role };
 }
 
+function parseOptionalIsoTimestamp(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new HttpError(400, 'Invalid timing timestamp.');
+  }
+  return parsed.toISOString();
+}
+
 export async function readHomeWorkspaceSnapshot(sessionEmail: string | null): Promise<HomeWorkspaceState> {
-  const activePool = await getPool();
-  const client = await activePool.connect();
-  try {
+  return withTransaction(async (client) => {
     await assertSignedInAccount(client, sessionEmail);
+    await syncTimedWorkCompletions(client);
 
     const titlesRes = await client.query<{
       id: string;
@@ -1167,12 +1466,17 @@ export async function readHomeWorkspaceSnapshot(sessionEmail: string | null): Pr
       priority: WorkPriority;
       assigned_to_email: string | null;
       due_date: string | null;
+      start_at: Date | null;
+      due_at: Date | null;
+      completed_at: Date | null;
+      auto_complete: boolean;
       created_by_email: string;
       created_at: Date;
       updated_at: Date;
     }>(
       `SELECT id, title_id, work_name, details, status, priority, assigned_to_email,
-              due_date, created_by_email, created_at, updated_at
+              due_date, start_at, due_at, completed_at, auto_complete,
+              created_by_email, created_at, updated_at
        FROM work_items
        ORDER BY updated_at DESC`,
     );
@@ -1195,15 +1499,17 @@ export async function readHomeWorkspaceSnapshot(sessionEmail: string | null): Pr
       priority: row.priority,
       assignedToEmail: row.assigned_to_email,
       dueDate: row.due_date,
+      startAt: row.start_at ? toIso(row.start_at) : null,
+      dueAt: row.due_at ? toIso(row.due_at) : null,
+      completedAt: row.completed_at ? toIso(row.completed_at) : null,
+      autoComplete: Boolean(row.auto_complete),
       createdByEmail: row.created_by_email,
       createdAt: toIso(row.created_at),
       updatedAt: toIso(row.updated_at),
     }));
 
     return { titles, items };
-  } finally {
-    client.release();
-  }
+  });
 }
 
 export async function dbCreateWorkTitle(
@@ -1225,6 +1531,16 @@ export async function dbCreateWorkTitle(
        VALUES ($1, $2, $3, $4, $5)`,
       [id, name, description, accent, actor.email],
     );
+    await recordActivity(client, {
+      category: 'title',
+      action: 'title_created',
+      summary: `Created Title "${name}".`,
+      entityType: 'work_title',
+      entityId: id,
+      entityName: name,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+    });
   });
 }
 
@@ -1234,7 +1550,7 @@ export async function dbUpdateWorkTitle(
   patch: { name?: string; description?: string; accent?: TitleAccent },
 ): Promise<void> {
   await withTransaction(async (client) => {
-    await assertSignedInAccount(client, actorEmail);
+    const actor = await assertSignedInAccount(client, actorEmail);
     const existingRes = await client.query<{
       name: string;
       description: string;
@@ -1260,14 +1576,24 @@ export async function dbUpdateWorkTitle(
        WHERE id = $1`,
       [titleId, nextName, nextDesc, nextAccent],
     );
+    await recordActivity(client, {
+      category: 'title',
+      action: 'title_updated',
+      summary: `Updated Title "${nextName}".`,
+      entityType: 'work_title',
+      entityId: titleId,
+      entityName: nextName,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+    });
   });
 }
 
 export async function dbDeleteWorkTitle(actorEmail: string | null, titleId: string): Promise<void> {
   await withTransaction(async (client) => {
     const actor = await assertSignedInAccount(client, actorEmail);
-    const existingRes = await client.query<{ created_by_email: string }>(
-      'SELECT created_by_email FROM work_titles WHERE id = $1',
+    const existingRes = await client.query<{ name: string; created_by_email: string }>(
+      'SELECT name, created_by_email FROM work_titles WHERE id = $1',
       [titleId],
     );
     const existing = existingRes.rows[0];
@@ -1275,9 +1601,22 @@ export async function dbDeleteWorkTitle(actorEmail: string | null, titleId: stri
       throw new HttpError(404, 'Title not found.');
     }
     if (actor.role === 'employee' && existing.created_by_email !== actor.email) {
-      throw new HttpError(403, 'Only an Admin, Incharge, or the creator can remove this Title.');
+      throw new HttpError(
+        403,
+        'Only a Super Admin, Admin, Lead, or the creator can remove this Title.',
+      );
     }
     await client.query('DELETE FROM work_titles WHERE id = $1', [titleId]);
+    await recordActivity(client, {
+      category: 'title',
+      action: 'title_deleted',
+      summary: `Deleted Title "${existing.name}".`,
+      entityType: 'work_title',
+      entityId: titleId,
+      entityName: existing.name,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+    });
   });
 }
 
@@ -1291,6 +1630,9 @@ export async function dbCreateWorkItem(
     priority?: WorkPriority;
     assignedToEmail?: string | null;
     dueDate?: string | null;
+    startAt?: string | null;
+    dueAt?: string | null;
+    autoComplete?: boolean;
   },
 ): Promise<void> {
   const workName = input.workName.trim();
@@ -1303,21 +1645,62 @@ export async function dbCreateWorkItem(
   const assignedToEmail = input.assignedToEmail?.trim()
     ? normalizeEmail(input.assignedToEmail)
     : null;
-  const dueDate = input.dueDate?.trim() ? input.dueDate.trim().slice(0, 32) : null;
+  const dueAtIso = parseOptionalIsoTimestamp(input.dueAt);
+  const startAtIso =
+    parseOptionalIsoTimestamp(input.startAt) ??
+    (status === 'in_progress' || status === 'completed' ? new Date().toISOString() : null);
+  const dueDate = input.dueDate?.trim()
+    ? input.dueDate.trim().slice(0, 32)
+    : dueAtIso
+      ? dueAtIso.slice(0, 10)
+      : null;
+  const completedAtIso = status === 'completed' ? new Date().toISOString() : null;
+  const autoComplete = Boolean(input.autoComplete && dueAtIso);
 
   await withTransaction(async (client) => {
     const actor = await assertSignedInAccount(client, actorEmail);
-    const titleRes = await client.query('SELECT 1 FROM work_titles WHERE id = $1', [input.titleId]);
+    const titleRes = await client.query<{ name: string }>(
+      'SELECT name FROM work_titles WHERE id = $1',
+      [input.titleId],
+    );
     if ((titleRes.rowCount ?? 0) === 0) {
       throw new HttpError(404, 'Parent Title not found.');
     }
     const id = `work_${crypto.randomUUID().slice(0, 12)}`;
     await client.query(
       `INSERT INTO work_items (
-         id, title_id, work_name, details, status, priority, assigned_to_email, due_date, created_by_email
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [id, input.titleId, workName, details, status, priority, assignedToEmail, dueDate, actor.email],
+         id, title_id, work_name, details, status, priority, assigned_to_email,
+         due_date, start_at, due_at, completed_at, auto_complete, created_by_email
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [
+        id,
+        input.titleId,
+        workName,
+        details,
+        status,
+        priority,
+        assignedToEmail,
+        dueDate,
+        startAtIso,
+        dueAtIso,
+        completedAtIso,
+        autoComplete,
+        actor.email,
+      ],
     );
+    await recordActivity(client, {
+      category: 'work',
+      action: 'work_created',
+      summary: `Created work "${workName}" in ${titleRes.rows[0].name}${
+        dueAtIso ? ` with target timing set${autoComplete ? ' (auto-complete)' : ''}` : ''
+      }.`,
+      entityType: 'work_item',
+      entityId: id,
+      entityName: workName,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      targetEmail: assignedToEmail,
+    });
   });
 }
 
@@ -1331,10 +1714,13 @@ export async function dbUpdateWorkItem(
     priority?: WorkPriority;
     assignedToEmail?: string | null;
     dueDate?: string | null;
+    startAt?: string | null;
+    dueAt?: string | null;
+    autoComplete?: boolean;
   },
 ): Promise<void> {
   await withTransaction(async (client) => {
-    await assertSignedInAccount(client, actorEmail);
+    const actor = await assertSignedInAccount(client, actorEmail);
     const res = await client.query<{
       work_name: string;
       details: string;
@@ -1342,8 +1728,13 @@ export async function dbUpdateWorkItem(
       priority: WorkPriority;
       assigned_to_email: string | null;
       due_date: string | null;
+      start_at: Date | null;
+      due_at: Date | null;
+      completed_at: Date | null;
+      auto_complete: boolean;
     }>(
-      `SELECT work_name, details, status, priority, assigned_to_email, due_date
+      `SELECT work_name, details, status, priority, assigned_to_email, due_date,
+              start_at, due_at, completed_at, auto_complete
        FROM work_items WHERE id = $1`,
       [workId],
     );
@@ -1370,28 +1761,105 @@ export async function dbUpdateWorkItem(
           ? normalizeEmail(patch.assignedToEmail)
           : null
         : existing.assigned_to_email;
+    const nextDueAt =
+      patch.dueAt !== undefined
+        ? parseOptionalIsoTimestamp(patch.dueAt)
+        : existing.due_at
+          ? toIso(existing.due_at)
+          : null;
+    const nextStartAt =
+      patch.startAt !== undefined
+        ? parseOptionalIsoTimestamp(patch.startAt)
+        : existing.start_at
+          ? toIso(existing.start_at)
+          : nextStatus === 'in_progress'
+            ? new Date().toISOString()
+            : null;
     const nextDueDate =
       patch.dueDate !== undefined
         ? patch.dueDate?.trim()
           ? patch.dueDate.trim().slice(0, 32)
           : null
-        : existing.due_date;
+        : patch.dueAt !== undefined
+          ? nextDueAt
+            ? nextDueAt.slice(0, 10)
+            : null
+          : existing.due_date;
+    const nextCompletedAt =
+      nextStatus === 'completed'
+        ? existing.status === 'completed' && existing.completed_at
+          ? toIso(existing.completed_at)
+          : new Date().toISOString()
+        : null;
+    const nextAutoComplete =
+      nextDueAt !== null
+        ? patch.autoComplete !== undefined
+          ? Boolean(patch.autoComplete)
+          : Boolean(existing.auto_complete)
+        : false;
 
     await client.query(
       `UPDATE work_items
        SET work_name = $2, details = $3, status = $4, priority = $5,
-           assigned_to_email = $6, due_date = $7, updated_at = NOW()
+           assigned_to_email = $6, due_date = $7, start_at = $8, due_at = $9,
+           completed_at = $10, auto_complete = $11, updated_at = NOW()
        WHERE id = $1`,
-      [workId, nextName, nextDetails, nextStatus, nextPriority, nextAssignee, nextDueDate],
+      [
+        workId,
+        nextName,
+        nextDetails,
+        nextStatus,
+        nextPriority,
+        nextAssignee,
+        nextDueDate,
+        nextStartAt,
+        nextDueAt,
+        nextCompletedAt,
+        nextAutoComplete,
+      ],
     );
+
+    let action = 'work_updated';
+    let summary = `Updated "${nextName}".`;
+    if (existing.status !== nextStatus) {
+      if (nextStatus === 'in_progress') {
+        action = 'work_started';
+        summary = `Started work on "${nextName}".`;
+      } else if (nextStatus === 'completed') {
+        action = 'work_completed';
+        const timing = evaluateWorkTiming({
+          status: 'completed',
+          dueAt: nextDueAt,
+          dueDate: nextDueDate,
+          completedAt: nextCompletedAt,
+          autoComplete: nextAutoComplete,
+        });
+        summary = `Completed "${nextName}"${timing.targetMs ? ` (${timing.label})` : ''}.`;
+      } else if (existing.status === 'completed') {
+        action = 'work_reopened';
+        summary = `Reopened "${nextName}" to Pending.`;
+      }
+    }
+
+    await recordActivity(client, {
+      category: 'work',
+      action,
+      summary,
+      entityType: 'work_item',
+      entityId: workId,
+      entityName: nextName,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      targetEmail: nextAssignee,
+    });
   });
 }
 
 export async function dbDeleteWorkItem(actorEmail: string | null, workId: string): Promise<void> {
   await withTransaction(async (client) => {
     const actor = await assertSignedInAccount(client, actorEmail);
-    const existingRes = await client.query<{ created_by_email: string }>(
-      'SELECT created_by_email FROM work_items WHERE id = $1',
+    const existingRes = await client.query<{ work_name: string; created_by_email: string }>(
+      'SELECT work_name, created_by_email FROM work_items WHERE id = $1',
       [workId],
     );
     const existing = existingRes.rows[0];
@@ -1399,9 +1867,22 @@ export async function dbDeleteWorkItem(actorEmail: string | null, workId: string
       throw new HttpError(404, 'Work item not found.');
     }
     if (actor.role === 'employee' && existing.created_by_email !== actor.email) {
-      throw new HttpError(403, 'Only an Admin, Incharge, or the creator can remove this work item.');
+      throw new HttpError(
+        403,
+        'Only a Super Admin, Admin, Lead, or the creator can remove this work item.',
+      );
     }
     await client.query('DELETE FROM work_items WHERE id = $1', [workId]);
+    await recordActivity(client, {
+      category: 'work',
+      action: 'work_deleted',
+      summary: `Deleted work "${existing.work_name}".`,
+      entityType: 'work_item',
+      entityId: workId,
+      entityName: existing.work_name,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+    });
   });
 }
 
@@ -1410,8 +1891,8 @@ async function assertCallerCanManageTeams(
   actorEmail: string | null,
 ): Promise<{ email: string; role: UserRole }> {
   const actor = await assertSignedInAccount(client, actorEmail);
-  if (actor.role !== 'admin' && actor.role !== 'incharge') {
-    throw new HttpError(403, 'Only an Admin or Incharge can create or modify teams.');
+  if (!canManageWorkspaceRole(actor.role)) {
+    throw new HttpError(403, 'Only a Super Admin, Admin, or Lead can create or modify teams.');
   }
   return actor;
 }
@@ -1531,6 +2012,18 @@ export async function dbCreateTeam(
        SELECT $1, UNNEST($2::varchar[])`,
       [id, validated.memberEmails],
     );
+
+    await recordActivity(client, {
+      category: 'team',
+      action: 'team_created',
+      summary: `Created team "${validated.name}" (${validated.department}) · Lead: ${validated.teamLeadEmail} · ${validated.memberEmails.length} staffs.`,
+      entityType: 'team',
+      entityId: id,
+      entityName: validated.name,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      targetEmail: validated.teamLeadEmail,
+    });
   });
 }
 
@@ -1540,7 +2033,7 @@ export async function dbUpdateTeam(
   patch: Partial<TeamFormInput>,
 ): Promise<void> {
   await withTransaction(async (client) => {
-    await assertCallerCanManageTeams(client, actorEmail);
+    const actor = await assertCallerCanManageTeams(client, actorEmail);
 
     const existingRes = await client.query<{
       name: string;
@@ -1607,15 +2100,101 @@ export async function dbUpdateTeam(
        SELECT $1, UNNEST($2::varchar[])`,
       [teamId, validated.memberEmails],
     );
+
+    await recordActivity(client, {
+      category: 'team',
+      action: 'team_updated',
+      summary: `Updated team "${validated.name}" · Lead: ${validated.teamLeadEmail} · ${validated.memberEmails.length} staffs.`,
+      entityType: 'team',
+      entityId: teamId,
+      entityName: validated.name,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      targetEmail: validated.teamLeadEmail,
+    });
   });
 }
 
 export async function dbDeleteTeam(actorEmail: string | null, teamId: string): Promise<void> {
   await withTransaction(async (client) => {
-    await assertCallerCanManageTeams(client, actorEmail);
-    const res = await client.query('DELETE FROM teams WHERE id = $1 RETURNING id', [teamId]);
-    if ((res.rowCount ?? 0) === 0) {
+    const actor = await assertCallerCanManageTeams(client, actorEmail);
+    const res = await client.query<{ id: string; name: string }>(
+      'DELETE FROM teams WHERE id = $1 RETURNING id, name',
+      [teamId],
+    );
+    const deleted = res.rows[0];
+    if (!deleted) {
       throw new HttpError(404, 'Team not found.');
     }
+    await recordActivity(client, {
+      category: 'team',
+      action: 'team_deleted',
+      summary: `Deleted team "${deleted.name}".`,
+      entityType: 'team',
+      entityId: deleted.id,
+      entityName: deleted.name,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+    });
+  });
+}
+
+export async function readActivityLogsSnapshot(
+  sessionEmail: string | null,
+  options?: { category?: string; limit?: number },
+): Promise<ActivityLogEntry[]> {
+  return withTransaction(async (client) => {
+    await assertSignedInAccount(client, sessionEmail);
+    await syncTimedWorkCompletions(client);
+
+    const limit = Math.min(120, Math.max(10, Number(options?.limit || 60)));
+    const categoryFilter = (options?.category ?? 'all').trim().toLowerCase();
+
+    let whereClause = '';
+    const params: unknown[] = [limit];
+    if (categoryFilter === 'work') {
+      whereClause = "WHERE category IN ('work', 'title')";
+    } else if (categoryFilter === 'team' || categoryFilter === 'staff' || categoryFilter === 'auth') {
+      whereClause = 'WHERE category = $2';
+      params.push(categoryFilter);
+    }
+
+    const res = await client.query<{
+      id: string;
+      category: ActivityCategory;
+      action: string;
+      summary: string;
+      entity_type: string;
+      entity_id: string | null;
+      entity_name: string | null;
+      actor_email: string;
+      actor_name: string;
+      actor_role: string;
+      target_email: string | null;
+      created_at: Date;
+    }>(
+      `SELECT id, category, action, summary, entity_type, entity_id, entity_name,
+              actor_email, actor_name, actor_role, target_email, created_at
+       FROM activity_logs
+       ${whereClause}
+       ORDER BY created_at DESC
+       LIMIT $1`,
+      params,
+    );
+
+    return res.rows.map((row) => ({
+      id: row.id,
+      category: row.category,
+      action: row.action,
+      summary: row.summary,
+      entityType: row.entity_type,
+      entityId: row.entity_id,
+      entityName: row.entity_name,
+      actorEmail: row.actor_email,
+      actorName: row.actor_name,
+      actorRole: row.actor_role,
+      targetEmail: row.target_email,
+      createdAt: toIso(row.created_at),
+    }));
   });
 }

@@ -2,7 +2,12 @@ import { useState } from 'react';
 import { ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck, User } from 'lucide-react';
 import { BrandMark, GoogleMark } from './BrandMark';
 import { EclipseHero } from './EclipseHero';
-import { TaskTrackerAuthState, canBootstrapFirstAdmin, isSuperAdmin } from '../core/authEngine';
+import {
+  TaskTrackerAuthState,
+  USER_ROLE_LABELS,
+  canBootstrapFirstAdmin,
+  isSuperAdmin,
+} from '../core/authEngine';
 import { GoogleAuthModal } from './GoogleAuthModal';
 import { ForgotPasswordModal } from './ForgotPasswordModal';
 import { FirstAdminModal } from './FirstAdminModal';
@@ -46,7 +51,9 @@ export function AuthScreen({
   const suggestedGoogleAccounts = Object.values(authState.allowlist).map((entry) => ({
     email: entry.emailDisplay,
     label: `${
-      isSuperAdmin(authState, entry.emailNormalized) ? 'SUPER ADMIN' : entry.role.toUpperCase()
+      isSuperAdmin(authState, entry.emailNormalized)
+        ? 'SUPER ADMIN'
+        : USER_ROLE_LABELS[entry.role].toUpperCase()
     } · ${entry.department}`,
   }));
 
@@ -97,22 +104,26 @@ export function AuthScreen({
             Accountable execution for teams and milestones.
           </h2>
           <p className="mt-3 max-w-md text-sm leading-relaxed text-[#8E95A5]">
-            Role-governed access for Admins, Incharges, and Employees. Organize teams, assign work, and track verified completions from one obsidian workspace.
+            Role-governed access for Super Admin, Admin, Lead, and Employee. Organize teams, assign timed work, and track activity in real time.
           </p>
         </div>
 
-        <div className="grid grid-cols-3 gap-4 border-t border-[#14161D] pt-6 text-left">
+        <div className="grid grid-cols-2 gap-3 border-t border-[#14161D] pt-6 text-left sm:grid-cols-4">
           <div>
-            <div className="text-xs font-medium text-white">Admin</div>
-            <div className="mt-1 text-xs text-[#6F7687]">Staff allowlist &amp; project control</div>
+            <div className="text-xs font-medium text-white">Super Admin</div>
+            <div className="mt-1 text-xs text-[#6F7687]">Full system lock &amp; control</div>
           </div>
           <div>
-            <div className="text-xs font-medium text-white">Incharge</div>
-            <div className="mt-1 text-xs text-[#6F7687]">Task delegation &amp; sign-off</div>
+            <div className="text-xs font-medium text-white">Admin</div>
+            <div className="mt-1 text-xs text-[#6F7687]">Staffs, teams &amp; governance</div>
+          </div>
+          <div>
+            <div className="text-xs font-medium text-white">Lead</div>
+            <div className="mt-1 text-xs text-[#6F7687]">Teams, delegation &amp; timing</div>
           </div>
           <div>
             <div className="text-xs font-medium text-white">Employee</div>
-            <div className="mt-1 text-xs text-[#6F7687]">Progress, proofs &amp; completions</div>
+            <div className="mt-1 text-xs text-[#6F7687]">Execution &amp; completions</div>
           </div>
         </div>
       </aside>

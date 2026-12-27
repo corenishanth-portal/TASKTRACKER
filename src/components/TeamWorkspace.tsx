@@ -16,10 +16,13 @@ import {
 import {
   type StaffAllowlistEntry,
   type TaskTrackerAuthState,
+  USER_ROLE_LABELS,
   type UserAccount,
   type UserRole,
+  canManageWorkspaceRole,
   computeRoleSummary,
   isSuperAdmin,
+  isTopAdminRole,
 } from '../core/authEngine';
 import {
   type TeamAccent,
@@ -46,12 +49,6 @@ interface TeamWorkspaceProps {
 }
 
 type TeamFilter = 'all' | TeamStatus;
-
-const ROLE_LABELS: Record<UserRole, string> = {
-  admin: 'Admin',
-  incharge: 'Incharge',
-  employee: 'Employee',
-};
 
 const ACCENT_STYLES: Record<
   TeamAccent,
@@ -125,12 +122,17 @@ export function TeamWorkspace({
   const [modalError, setModalError] = useState<string | null>(null);
   const [savingTeam, setSavingTeam] = useState(false);
 
-  const canManageTeams = currentUser.role === 'admin' || currentUser.role === 'incharge';
+  const canManageTeams = canManageWorkspaceRole(currentUser.role);
   const roleSummary = useMemo(() => computeRoleSummary(authState), [authState]);
   const teamSummary = useMemo(() => computeTeamSummary(teams), [teams]);
 
   const staffEntries = useMemo(() => {
-    const roleRank: Record<UserRole, number> = { admin: 0, incharge: 1, employee: 2 };
+    const roleRank: Record<UserRole, number> = {
+      super_admin: 0,
+      admin: 1,
+      lead: 2,
+      employee: 3,
+    };
     return Object.values(authState.allowlist).sort((a, b) => {
       if (roleRank[a.role] !== roleRank[b.role]) {
         return roleRank[a.role] - roleRank[b.role];
@@ -152,9 +154,9 @@ export function TeamWorkspace({
     emailNormalized;
 
   const getPersonRoleLabel = (emailNormalized: string): string => {
-    if (isSuperAdmin(authState, emailNormalized)) return 'Super Admin';
+    if (isSuperAdmin(authState, emailNormalized)) return USER_ROLE_LABELS.super_admin;
     const role = authState.allowlist[emailNormalized]?.role;
-    return role ? ROLE_LABELS[role] : 'Staff';
+    return role ? USER_ROLE_LABELS[role] : 'Staff';
   };
 
   const filteredTeams = useMemo(() => {
@@ -196,7 +198,9 @@ export function TeamWorkspace({
     setModalError(null);
     setEditingTeam(null);
     const preferredLead =
-      staffEntries.find((s) => s.role === 'incharge' || s.role === 'admin')?.emailNormalized ?? '';
+      staffEntries.find(
+        (s) => s.role === 'lead' || s.role === 'admin' || s.role === 'super_admin',
+      )?.emailNormalized ?? '';
     const leadDept =
       (preferredLead && authState.allowlist[preferredLead]?.department) || 'Operations';
     setTeamName('');
@@ -541,8 +545,18 @@ export function TeamWorkspace({
           </div>
         </section>
 
-        {/* Team Role Breakdown */}
-        <section aria-label="Role counts" className="grid grid-cols-3 gap-3 sm:gap-4">
+        {/* Team Role Breakdown (4 tiers) */}
+        <section aria-label="Role counts" className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+          <button
+            type="button"
+            onClick={() => onFilterStaffByRole('super_admin')}
+            className="rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-3.5 text-left transition hover:border-[#2C3140] sm:p-4"
+          >
+            <div className="text-[11px] text-[#8E95A5] sm:text-xs">Super Admin</div>
+            <div className="mt-1.5 text-xl font-semibold tabular-nums text-[#22D3EE] sm:text-2xl">
+              {roleSummary.byRole.super_admin}
+            </div>
+          </button>
           <button
             type="button"
             onClick={() => onFilterStaffByRole('admin')}
@@ -555,12 +569,12 @@ export function TeamWorkspace({
           </button>
           <button
             type="button"
-            onClick={() => onFilterStaffByRole('incharge')}
+            onClick={() => onFilterStaffByRole('lead')}
             className="rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-3.5 text-left transition hover:border-[#2C3140] sm:p-4"
           >
-            <div className="text-[11px] text-[#8E95A5] sm:text-xs">Incharges</div>
+            <div className="text-[11px] text-[#8E95A5] sm:text-xs">Leads</div>
             <div className="mt-1.5 text-xl font-semibold tabular-nums text-white sm:text-2xl">
-              {roleSummary.byRole.incharge}
+              {roleSummary.byRole.lead}
             </div>
           </button>
           <button
@@ -591,8 +605,8 @@ export function TeamWorkspace({
               {importantPeople.map((person) => {
                 const account = authState.accounts[person.emailNormalized];
                 const personRoleLabel = isSuperAdmin(authState, person.emailNormalized)
-                  ? 'Super Admin'
-                  : ROLE_LABELS[person.role];
+                  ? USER_ROLE_LABELS.super_admin
+                  : USER_ROLE_LABELS[person.role];
                 return (
                   <div
                     key={person.emailNormalized}
@@ -609,7 +623,7 @@ export function TeamWorkspace({
                         {person.emailDisplay}
                       </div>
                     </div>
-                    {currentUser.role === 'admin' ? (
+                    {isTopAdminRole(currentUser.role) ? (
                       <button
                         type="button"
                         onClick={() => void onToggleImportantStaff(person)}

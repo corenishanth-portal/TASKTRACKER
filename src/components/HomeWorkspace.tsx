@@ -1,26 +1,35 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Calendar,
+  Activity,
+  AlertTriangle,
   CheckCircle2,
   Circle,
   Clock,
   FolderPlus,
   Pencil,
   Plus,
-  Sparkles,
+  Timer,
   Trash2,
   User as UserIcon,
   X,
 } from 'lucide-react';
-import type { TaskTrackerAuthState, UserAccount } from '../core/authEngine';
+import {
+  type TaskTrackerAuthState,
+  USER_ROLE_LABELS,
+  type UserAccount,
+  canManageWorkspaceRole,
+  isSuperAdmin,
+} from '../core/authEngine';
 import {
   type HomeWorkspaceState,
+  type TimingStateKind,
   type TitleAccent,
   type WorkItem,
   type WorkPriority,
   type WorkStatus,
   type WorkTitle,
   computeWorkSummary,
+  evaluateWorkTiming,
   getRecentWorkItems,
   nextWorkStatus,
 } from '../core/workTypes';
@@ -30,6 +39,7 @@ interface HomeWorkspaceProps {
   authState: TaskTrackerAuthState;
   workspace: HomeWorkspaceState;
   loadingWorkspace: boolean;
+  onOpenActivity?: () => void;
   onCreateTitle: (input: { name: string; description?: string; accent?: TitleAccent }) => Promise<void>;
   onUpdateTitle: (
     titleId: string,
@@ -44,6 +54,9 @@ interface HomeWorkspaceProps {
     priority?: WorkPriority;
     assignedToEmail?: string | null;
     dueDate?: string | null;
+    startAt?: string | null;
+    dueAt?: string | null;
+    autoComplete?: boolean;
   }) => Promise<void>;
   onUpdateWork: (
     workId: string,
@@ -54,6 +67,9 @@ interface HomeWorkspaceProps {
       priority?: WorkPriority;
       assignedToEmail?: string | null;
       dueDate?: string | null;
+      startAt?: string | null;
+      dueAt?: string | null;
+      autoComplete?: boolean;
     },
   ) => Promise<void>;
   onDeleteWork: (workId: string) => Promise<void>;
@@ -101,12 +117,12 @@ const STATUS_META: Record<
     Icon: Circle,
   },
   in_progress: {
-    label: 'In Progress',
+    label: 'Active',
     pill: 'border-cyan-400/35 bg-cyan-400/10 text-[#22D3EE]',
     Icon: Clock,
   },
   completed: {
-    label: 'Completed',
+    label: 'Done',
     pill: 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300',
     Icon: CheckCircle2,
   },
@@ -118,11 +134,50 @@ const PRIORITY_META: Record<WorkPriority, { label: string; dot: string; text: st
   high: { label: 'High', dot: 'bg-rose-400', text: 'text-rose-300' },
 };
 
+const TIMING_TEXT_TONE: Record<TimingStateKind, string> = {
+  none: 'text-[#6F7687]',
+  scheduled: 'text-[#22D3EE]',
+  overdue: 'text-rose-300',
+  completed_on_time: 'text-emerald-300',
+  completed_late: 'text-amber-300',
+  completed: 'text-[#8E95A5]',
+};
+
+function toDateTimeLocalValue(iso: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`;
+}
+
+function fromDateTimeLocalValue(val: string): string | null {
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function formatReadableTimestamp(iso: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export function HomeWorkspace({
   currentUser,
   authState,
   workspace,
   loadingWorkspace,
+  onOpenActivity,
   onCreateTitle,
   onUpdateTitle,
   onDeleteTitle,
@@ -132,6 +187,7 @@ export function HomeWorkspace({
 }: HomeWorkspaceProps) {
   const [recentFilter, setRecentFilter] = useState<RecentFilter>('all');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Title modal state
   const [titleModalMode, setTitleModalMode] = useState<'create' | 'edit' | null>(null);
@@ -150,10 +206,16 @@ export function HomeWorkspace({
   const [workStatus, setWorkStatus] = useState<WorkStatus>('pending');
   const [workPriority, setWorkPriority] = useState<WorkPriority>('medium');
   const [workAssignee, setWorkAssignee] = useState<string>('');
-  const [workDueDate, setWorkDueDate] = useState<string>('');
+  const [workDueLocal, setWorkDueLocal] = useState<string>('');
+  const [workAutoComplete, setWorkAutoComplete] = useState(false);
   const [savingWork, setSavingWork] = useState(false);
 
-  const summary = useMemo(() => computeWorkSummary(workspace), [workspace]);
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const summary = useMemo(() => computeWorkSummary(workspace, nowMs), [workspace, nowMs]);
 
   const titleById = useMemo(() => {
     const map: Record<string, WorkTitle> = {};
@@ -165,13 +227,19 @@ export function HomeWorkspace({
 
   const staffOptions = useMemo(
     () =>
-      Object.values(authState.allowlist).map((entry) => ({
-        email: entry.emailNormalized,
-        label: authState.accounts[entry.emailNormalized]?.fullName
-          ? `${authState.accounts[entry.emailNormalized].fullName} (${entry.emailDisplay})`
-          : entry.emailDisplay,
-      })),
-    [authState.allowlist, authState.accounts],
+      Object.values(authState.allowlist).map((entry) => {
+        const fullName = authState.accounts[entry.emailNormalized]?.fullName;
+        const roleLabel = isSuperAdmin(authState, entry.emailNormalized)
+          ? USER_ROLE_LABELS.super_admin
+          : USER_ROLE_LABELS[entry.role];
+        return {
+          email: entry.emailNormalized,
+          label: fullName
+            ? `${fullName} · ${roleLabel}`
+            : `${entry.emailDisplay} · ${roleLabel}`,
+        };
+      }),
+    [authState],
   );
 
   const recentItems = useMemo(() => {
@@ -215,7 +283,8 @@ export function HomeWorkspace({
     setWorkStatus('pending');
     setWorkPriority('medium');
     setWorkAssignee('');
-    setWorkDueDate('');
+    setWorkDueLocal('');
+    setWorkAutoComplete(false);
     setWorkModalMode('create');
   };
 
@@ -228,8 +297,17 @@ export function HomeWorkspace({
     setWorkStatus(item.status);
     setWorkPriority(item.priority);
     setWorkAssignee(item.assignedToEmail ?? '');
-    setWorkDueDate(item.dueDate ?? '');
+    setWorkDueLocal(
+      toDateTimeLocalValue(item.dueAt) ||
+        (item.dueDate ? `${item.dueDate}T18:00` : ''),
+    );
+    setWorkAutoComplete(Boolean(item.autoComplete));
     setWorkModalMode('edit');
+  };
+
+  const applyTimingMinutes = (minutes: number) => {
+    const target = new Date(Date.now() + minutes * 60000);
+    setWorkDueLocal(toDateTimeLocalValue(target.toISOString()));
   };
 
   const handleSaveTitle = async (e: React.FormEvent) => {
@@ -258,6 +336,8 @@ export function HomeWorkspace({
     e.preventDefault();
     setActionError(null);
     setSavingWork(true);
+    const dueAtIso = fromDateTimeLocalValue(workDueLocal);
+    const dueDate = workDueLocal ? workDueLocal.slice(0, 10) : null;
     try {
       if (workModalMode === 'create') {
         await onCreateWork({
@@ -267,7 +347,9 @@ export function HomeWorkspace({
           status: workStatus,
           priority: workPriority,
           assignedToEmail: workAssignee || null,
-          dueDate: workDueDate || null,
+          dueDate,
+          dueAt: dueAtIso,
+          autoComplete: Boolean(workAutoComplete && dueAtIso),
         });
       } else if (workModalMode === 'edit' && editingWork) {
         await onUpdateWork(editingWork.id, {
@@ -276,7 +358,9 @@ export function HomeWorkspace({
           status: workStatus,
           priority: workPriority,
           assignedToEmail: workAssignee || null,
-          dueDate: workDueDate || null,
+          dueDate,
+          dueAt: dueAtIso,
+          autoComplete: Boolean(workAutoComplete && dueAtIso),
         });
       }
       setWorkModalMode(null);
@@ -317,256 +401,147 @@ export function HomeWorkspace({
   };
 
   const canDeleteTitle = (title: WorkTitle) =>
-    currentUser.role !== 'employee' || title.createdByEmail === currentUser.emailNormalized;
+    canManageWorkspaceRole(currentUser.role) || title.createdByEmail === currentUser.emailNormalized;
 
   const canDeleteWork = (item: WorkItem) =>
-    currentUser.role !== 'employee' || item.createdByEmail === currentUser.emailNormalized;
+    canManageWorkspaceRole(currentUser.role) || item.createdByEmail === currentUser.emailNormalized;
+
+  const renderTimingBadge = (item: WorkItem) => {
+    const timing = evaluateWorkTiming(item, nowMs);
+    if (!timing.label || timing.kind === 'none') return null;
+    if (item.status === 'completed' && timing.kind === 'completed') return null;
+    const Icon =
+      timing.kind === 'overdue'
+        ? AlertTriangle
+        : timing.kind === 'completed_on_time'
+          ? CheckCircle2
+          : Timer;
+    return (
+      <span
+        className={`inline-flex items-center gap-1 text-[10px] font-medium tabular-nums ${TIMING_TEXT_TONE[timing.kind]}`}
+      >
+        <Icon className="h-3 w-3 shrink-0" />
+        <span>{timing.label}</span>
+      </span>
+    );
+  };
 
   return (
     <>
-      <div className="animate-tab-enter w-full min-w-0 space-y-6">
+      <div className="animate-tab-enter w-full min-w-0 space-y-5">
         {actionError && (
-        <div
-          role="alert"
-          className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200"
-        >
-          {actionError}
-        </div>
-      )}
+          <div
+            role="alert"
+            className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200"
+          >
+            {actionError}
+          </div>
+        )}
 
-      {/* 1. RECENT WORK VIEW (Top Showcase Card from Sketch) */}
-      <section
-        aria-label="Recent Work View"
-        className="w-full min-w-0 overflow-hidden rounded-3xl border border-[#1E2330] bg-gradient-to-b from-[#111522] via-[#0B0D14] to-[#08090D] p-4 shadow-[0_14px_40px_rgba(0,0,0,0.65)] sm:p-6"
-      >
-        <div className="flex min-w-0 flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div>
+        {/* 1. RECENT WORK VIEW */}
+        <section
+          aria-label="Recent Work View"
+          className="w-full min-w-0 overflow-hidden rounded-2xl border border-[#1E2330] bg-gradient-to-b from-[#111522] via-[#0B0D14] to-[#08090D] p-3.5 shadow-[0_14px_40px_rgba(0,0,0,0.65)] sm:p-5"
+        >
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#22D3EE]" />
-              <h1 className="text-base font-semibold tracking-tight text-white sm:text-lg">
+              <Clock className="h-3.5 w-3.5 shrink-0 text-[#22D3EE]" />
+              <h1 className="text-sm font-semibold tracking-tight text-white sm:text-base">
                 Recent Work View
               </h1>
-            </div>
-            <p className="mt-1 text-xs text-[#8E95A5]">
-              {summary.totalWorks} works across {summary.totalTitles} titles · {completionPct}% completed
-            </p>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#1A1F2B] bg-[#06070B] p-1 sm:flex">
-            {(['all', 'active', 'completed'] as RecentFilter[]).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setRecentFilter(tab)}
-                className={`h-8 rounded-lg px-2.5 text-[11px] font-medium capitalize transition sm:px-3 sm:text-xs ${
-                  recentFilter === tab
-                    ? 'border border-[#2A3142] bg-[#151A26] text-white'
-                    : 'text-[#7D8596] hover:text-white'
-                }`}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Progress Bar + Mini Stats */}
-        <div className="mt-4 space-y-2.5">
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#161B26]">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#5B5BFF] via-[#2563EB] to-[#06F2FF] transition-all duration-500"
-              style={{ width: `${completionPct}%` }}
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#8E95A5]">
-            <span>
-              Pending: <strong className="text-white tabular-nums">{summary.pendingCount}</strong>
-            </span>
-            <span>
-              In Progress:{' '}
-              <strong className="text-[#22D3EE] tabular-nums">{summary.inProgressCount}</strong>
-            </span>
-            <span>
-              Completed:{' '}
-              <strong className="text-emerald-300 tabular-nums">{summary.completedCount}</strong>
-            </span>
-          </div>
-        </div>
-
-        {/* Recent Works Carousel (Mobile) / Grid (PC) */}
-        <div className="mt-4">
-          {loadingWorkspace ? (
-            <div className="rounded-2xl border border-[#1B202C] bg-black/40 py-8 text-center text-xs text-[#8E95A5]">
-              Loading recent works...
-            </div>
-          ) : recentItems.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#242A38] bg-black/35 px-4 py-7 text-center">
-              <p className="text-xs text-[#8E95A5]">
-                {workspace.titles.length === 0
-                  ? 'No titles created yet. Tap the + button below to add your first Title.'
-                  : 'No recent works match this filter. Tap + inside any Title below to create work.'}
-              </p>
-              {workspace.titles.length > 0 ? (
+              <span className="rounded-full border border-[#222631] bg-[#0B0D11] px-2 py-0.5 text-[10px] font-medium text-[#9CA3B2] tabular-nums">
+                {completionPct}%
+              </span>
+              {onOpenActivity && (
                 <button
                   type="button"
-                  onClick={() => openCreateWork(workspace.titles[0].id)}
-                  className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-black transition hover:bg-neutral-200"
+                  onClick={onOpenActivity}
+                  aria-label="View activity log"
+                  title="Activity & Timing"
+                  className="flex h-6 w-6 items-center justify-center rounded-lg border border-[#222631] bg-[#0B0D11] text-[#22D3EE] transition hover:border-cyan-400/50"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Add Work</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={openCreateTitle}
-                  className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-black transition hover:bg-neutral-200"
-                >
-                  <FolderPlus className="h-3.5 w-3.5" />
-                  <span>Create First Title</span>
+                  <Activity className="h-3 w-3" />
                 </button>
               )}
             </div>
-          ) : (
-            <div className="no-scrollbar flex w-full min-w-0 gap-3 overflow-x-auto pb-1 snap-x sm:grid sm:grid-cols-2 xl:grid-cols-3 sm:overflow-visible sm:pb-0">
-              {recentItems.map((item) => {
-                const parentTitle = titleById[item.titleId];
-                const accent = ACCENT_STYLES[parentTitle?.accent ?? 'cyan'];
-                const statusMeta = STATUS_META[item.status];
-                const StatusIcon = statusMeta.Icon;
-                const priorityMeta = PRIORITY_META[item.priority];
 
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => openEditWork(item)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        openEditWork(item);
-                      }
-                    }}
-                    className={`min-w-[248px] max-w-full snap-start rounded-2xl border border-[#1E2330] bg-[#0A0C12] p-3.5 text-left transition cursor-pointer ${accent.border} hover:bg-[#10141F] sm:min-w-0`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`inline-flex max-w-[140px] items-center gap-1.5 truncate rounded-full border px-2 py-0.5 text-[10px] font-medium ${accent.badge}`}
-                      >
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${accent.dot}`} />
-                        <span className="truncate">{parentTitle?.name ?? 'Title'}</span>
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={(e) => void handleCycleStatus(item, e)}
-                        title="Tap to change status"
-                        className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition hover:opacity-90 ${statusMeta.pill}`}
-                      >
-                        <StatusIcon className="h-3 w-3" />
-                        <span>{statusMeta.label}</span>
-                      </button>
-                    </div>
-
-                    <h3 className="mt-2.5 truncate text-sm font-semibold text-white">
-                      {item.workName}
-                    </h3>
-                    {item.details ? (
-                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#8E95A5]">
-                        {item.details}
-                      </p>
-                    ) : (
-                      <p className="mt-1 text-xs text-[#5A6070]">Tap to add details or assign staff</p>
-                    )}
-
-                    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#161A24] pt-2.5 text-[11px]">
-                      <span className={`inline-flex items-center gap-1 font-medium ${priorityMeta.text}`}>
-                        <span className={`h-1.5 w-1.5 rounded-full ${priorityMeta.dot}`} />
-                        {priorityMeta.label}
-                      </span>
-                      {item.dueDate && (
-                        <span className="inline-flex items-center gap-1 text-[#8E95A5]">
-                          <Calendar className="h-3 w-3" />
-                          {item.dueDate}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#1A1F2B] bg-[#06070B] p-0.5 sm:inline-flex">
+              {([
+                ['all', 'All'],
+                ['active', 'Active'],
+                ['completed', 'Done'],
+              ] as Array<[RecentFilter, string]>).map(([tab, label]) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setRecentFilter(tab)}
+                  className={`h-7 rounded-lg px-2.5 text-[11px] font-medium transition sm:text-xs ${
+                    recentFilter === tab
+                      ? 'border border-[#2A3142] bg-[#151A26] text-white'
+                      : 'text-[#7D8596] hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-          )}
-        </div>
-      </section>
+          </div>
 
-      {/* 2. DYNAMIC TITLE SECTIONS (Title 1, Title 2, Title 3... each with + Work Create Option) */}
-      <div className="w-full min-w-0 space-y-5">
-        {workspace.titles.map((title) => {
-          const accent = ACCENT_STYLES[title.accent];
-          const works = workspace.items.filter((w) => w.titleId === title.id);
+          {/* Slim Progress + Status Counters */}
+          <div className="mt-3 space-y-2">
+            <div className="h-1 w-full overflow-hidden rounded-full bg-[#161B26]">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#5B5BFF] via-[#2563EB] to-[#06F2FF] transition-all duration-500"
+                style={{ width: `${completionPct}%` }}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-[#8E95A5]">
+              <span>
+                Pending <strong className="text-white tabular-nums">{summary.pendingCount}</strong>
+              </span>
+              <span>
+                Active <strong className="text-[#22D3EE] tabular-nums">{summary.inProgressCount}</strong>
+              </span>
+              <span>
+                Done <strong className="text-emerald-300 tabular-nums">{summary.completedCount}</strong>
+              </span>
+              {summary.overdueCount > 0 && (
+                <span>
+                  Late <strong className="text-rose-300 tabular-nums">{summary.overdueCount}</strong>
+                </span>
+              )}
+            </div>
+          </div>
 
-          return (
-            <section key={title.id} aria-label={title.name} className="w-full min-w-0 space-y-3">
-              {/* Title Header */}
-              <div className="flex min-w-0 items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${accent.dot}`} />
-                    <h2 className="truncate text-base font-semibold tracking-tight text-white">
-                      {title.name}
-                    </h2>
-                    <span className="shrink-0 rounded-full border border-[#222631] bg-[#0B0D11] px-2 py-0.5 text-[11px] font-medium text-[#8E95A5] tabular-nums">
-                      {works.length}
-                    </span>
-                  </div>
-                  {title.description && (
-                    <p className="mt-0.5 truncate pl-4.5 text-xs text-[#6F7687]">
-                      {title.description}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
+          {/* Recent Work Cards */}
+          <div className="mt-3.5">
+            {loadingWorkspace ? (
+              <div className="rounded-xl border border-[#1B202C] bg-black/40 py-6 text-center text-xs text-[#8E95A5]">
+                Loading works...
+              </div>
+            ) : recentItems.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#242A38] bg-black/35 px-4 py-5 text-center">
+                <p className="text-xs text-[#8E95A5]">
+                  {workspace.titles.length === 0
+                    ? 'Tap + below to create your first Title.'
+                    : 'No works match this filter.'}
+                </p>
+                {workspace.titles.length === 0 && (
                   <button
                     type="button"
-                    onClick={() => openEditTitle(title)}
-                    aria-label={`Edit title ${title.name}`}
-                    className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#1E222B] bg-[#0B0D11] text-[#8E95A5] transition hover:border-[#343A4A] hover:text-white"
+                    onClick={openCreateTitle}
+                    className="mt-2.5 inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-black transition hover:bg-neutral-200"
                   >
-                    <Pencil className="h-3.5 w-3.5" />
+                    <FolderPlus className="h-3.5 w-3.5" />
+                    <span>Create Title</span>
                   </button>
-                  {canDeleteTitle(title) && (
-                    <button
-                      type="button"
-                      onClick={() => void handleRemoveTitle(title)}
-                      aria-label={`Delete title ${title.name}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#1E222B] bg-[#0B0D11] text-[#8E95A5] transition hover:border-red-500/40 hover:text-red-300"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
+                )}
               </div>
-
-              {/* + Work Create Option + Works under this Title */}
-              <div className="no-scrollbar flex w-full min-w-0 gap-3 overflow-x-auto pb-1 snap-x sm:grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 sm:overflow-visible sm:pb-0">
-                {/* First tile: + Title work create option (directly from user's sketch) */}
-                <button
-                  type="button"
-                  onClick={() => openCreateWork(title.id)}
-                  aria-label={`Create work in ${title.name}`}
-                  className="group flex min-h-[122px] min-w-[138px] max-w-full snap-start flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[#2C3344] bg-[#080A0F] p-4 text-center transition hover:border-[#22D3EE]/60 hover:bg-[#0D121D] active:scale-[0.985] sm:min-w-0"
-                >
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#262C3B] bg-[#111520] text-white transition group-hover:border-[#22D3EE]/50 group-hover:text-[#22D3EE]">
-                    <Plus className="h-5 w-5" />
-                  </div>
-                  <span className="text-xs font-medium text-[#9CA3B2] group-hover:text-white">
-                    Add work
-                  </span>
-                </button>
-
-                {/* Work Cards inside this Title */}
-                {works.map((item) => {
+            ) : (
+              <div className="no-scrollbar flex w-full min-w-0 gap-2.5 overflow-x-auto pb-1 snap-x sm:grid sm:grid-cols-2 xl:grid-cols-3 sm:overflow-visible sm:pb-0">
+                {recentItems.map((item) => {
+                  const parentTitle = titleById[item.titleId];
+                  const accent = ACCENT_STYLES[parentTitle?.accent ?? 'cyan'];
                   const statusMeta = STATUS_META[item.status];
                   const StatusIcon = statusMeta.Icon;
                   const priorityMeta = PRIORITY_META[item.priority];
@@ -583,67 +558,199 @@ export function HomeWorkspace({
                           openEditWork(item);
                         }
                       }}
-                      className={`flex min-h-[122px] min-w-[200px] max-w-full snap-start flex-col justify-between rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-3.5 text-left transition cursor-pointer ${accent.border} hover:bg-[#10141E] sm:min-w-0`}
+                      className={`flex min-w-[228px] max-w-full snap-start flex-col justify-between rounded-xl border border-[#1E2330] bg-[#0A0C12] p-3 text-left transition cursor-pointer ${accent.border} hover:bg-[#10141F] sm:min-w-0`}
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-medium ${priorityMeta.text}`}>
-                            <span className={`h-1.5 w-1.5 rounded-full ${priorityMeta.dot}`} />
-                            {priorityMeta.label}
+                          <span
+                            className={`inline-flex max-w-[130px] items-center gap-1.5 truncate rounded-full border px-2 py-0.5 text-[10px] font-medium ${accent.badge}`}
+                          >
+                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${accent.dot}`} />
+                            <span className="truncate">{parentTitle?.name ?? 'Title'}</span>
                           </span>
+
                           <button
                             type="button"
                             onClick={(e) => void handleCycleStatus(item, e)}
-                            title="Tap to cycle status"
-                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${statusMeta.pill}`}
+                            title="Tap to change status"
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition hover:opacity-90 ${statusMeta.pill}`}
                           >
                             <StatusIcon className="h-3 w-3" />
                             <span>{statusMeta.label}</span>
                           </button>
                         </div>
 
-                        <h3 className="mt-2 truncate text-sm font-medium text-white">
+                        <h3 className="mt-2 truncate text-[13px] font-semibold text-white">
                           {item.workName}
                         </h3>
                         {item.details && (
-                          <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[#7D8596]">
-                            {item.details}
-                          </p>
+                          <p className="mt-0.5 truncate text-[11px] text-[#7D8596]">{item.details}</p>
                         )}
                       </div>
 
-                      <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-[#8E95A5]">
-                        <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                          <UserIcon className="h-3 w-3 shrink-0 text-[#6F7687]" />
-                          <span className="truncate">
-                            {item.assignedToEmail
-                              ? authState.accounts[item.assignedToEmail]?.fullName ??
-                                item.assignedToEmail
-                              : 'Unassigned'}
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#161A24] pt-2 text-[10px]">
+                        <div className="flex items-center gap-2.5">
+                          <span className={`inline-flex items-center gap-1 font-medium ${priorityMeta.text}`}>
+                            <span className={`h-1.5 w-1.5 rounded-full ${priorityMeta.dot}`} />
+                            {priorityMeta.label}
                           </span>
-                        </span>
+                          {item.assignedToEmail && (
+                            <span className="inline-flex max-w-[110px] items-center gap-1 truncate text-[#8E95A5]">
+                              <UserIcon className="h-3 w-3 shrink-0 text-[#6F7687]" />
+                              <span className="truncate">
+                                {authState.accounts[item.assignedToEmail]?.fullName ??
+                                  item.assignedToEmail}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                        {renderTimingBadge(item)}
                       </div>
                     </div>
                   );
                 })}
               </div>
-            </section>
-          );
-        })}
+            )}
+          </div>
+        </section>
+
+        {/* 2. DYNAMIC TITLE SECTIONS */}
+        <div className="w-full min-w-0 space-y-4">
+          {workspace.titles.map((title) => {
+            const accent = ACCENT_STYLES[title.accent];
+            const works = workspace.items.filter((w) => w.titleId === title.id);
+
+            return (
+              <section key={title.id} aria-label={title.name} className="w-full min-w-0 space-y-2.5">
+                {/* Compact Title Header */}
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${accent.dot}`} />
+                    <h2 className="truncate text-sm font-semibold tracking-tight text-white sm:text-base">
+                      {title.name}
+                    </h2>
+                    <span className="shrink-0 rounded-full border border-[#222631] bg-[#0B0D11] px-2 py-0.5 text-[10px] font-medium text-[#8E95A5] tabular-nums">
+                      {works.length}
+                    </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => openEditTitle(title)}
+                      aria-label={`Edit title ${title.name}`}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#1E222B] bg-[#0B0D11] text-[#8E95A5] transition hover:border-[#343A4A] hover:text-white"
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                    {canDeleteTitle(title) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveTitle(title)}
+                        aria-label={`Delete title ${title.name}`}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#1E222B] bg-[#0B0D11] text-[#8E95A5] transition hover:border-red-500/40 hover:text-red-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Compact Small-Icon + Tile + Work Cards */}
+                <div className="no-scrollbar flex w-full min-w-0 gap-2.5 overflow-x-auto pb-1 snap-x sm:grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 sm:overflow-visible sm:pb-0">
+                  <button
+                    type="button"
+                    onClick={() => openCreateWork(title.id)}
+                    aria-label={`Create work in ${title.name}`}
+                    className="group flex min-h-[92px] min-w-[74px] max-w-full snap-start flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#2C3344] bg-[#080A0F] p-2.5 text-center transition hover:border-[#22D3EE]/60 hover:bg-[#0D121D] active:scale-[0.985] sm:min-w-0"
+                  >
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#262C3B] bg-[#111520] text-white transition group-hover:border-[#22D3EE]/50 group-hover:text-[#22D3EE]">
+                      <Plus className="h-3.5 w-3.5" />
+                    </div>
+                    <span className="text-[11px] font-medium text-[#9CA3B2] group-hover:text-white">
+                      Add
+                    </span>
+                  </button>
+
+                  {works.map((item) => {
+                    const statusMeta = STATUS_META[item.status];
+                    const StatusIcon = statusMeta.Icon;
+                    const priorityMeta = PRIORITY_META[item.priority];
+
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => openEditWork(item)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openEditWork(item);
+                          }
+                        }}
+                        className={`flex min-h-[92px] min-w-[188px] max-w-full snap-start flex-col justify-between rounded-xl border border-[#1B1E27] bg-[#0A0C10] p-3 text-left transition cursor-pointer ${accent.border} hover:bg-[#10141E] sm:min-w-0`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`inline-flex items-center gap-1 text-[10px] font-medium ${priorityMeta.text}`}>
+                              <span className={`h-1.5 w-1.5 rounded-full ${priorityMeta.dot}`} />
+                              {priorityMeta.label}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => void handleCycleStatus(item, e)}
+                              title="Tap to cycle status"
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${statusMeta.pill}`}
+                            >
+                              <StatusIcon className="h-3 w-3" />
+                              <span>{statusMeta.label}</span>
+                            </button>
+                          </div>
+
+                          <h3 className="mt-1.5 truncate text-[13px] font-medium text-white">
+                            {item.workName}
+                          </h3>
+                          {item.details && (
+                            <p className="mt-0.5 truncate text-[11px] text-[#7D8596]">
+                              {item.details}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-[#8E95A5]">
+                          {item.assignedToEmail ? (
+                            <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                              <UserIcon className="h-3 w-3 shrink-0 text-[#6F7687]" />
+                              <span className="truncate">
+                                {authState.accounts[item.assignedToEmail]?.fullName ??
+                                  item.assignedToEmail}
+                              </span>
+                            </span>
+                          ) : (
+                            <span />
+                          )}
+                          {renderTimingBadge(item)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       </div>
 
-      </div>
-
-      {/* 3. FLOATING + TITLE CREATE OPTION (Bottom-right circular + button above Liquid Notch dock) */}
+      {/* 3. COMPACT CIRCULAR FLOATING + TITLE BUTTON */}
       <button
         type="button"
         onClick={openCreateTitle}
         aria-label="Create new Title"
         title="Create Title"
-        className="fixed bottom-24 right-4 z-30 flex h-12 w-12 items-center justify-center gap-2 rounded-full border border-cyan-300/40 bg-gradient-to-tr from-[#1B2A4A] via-[#131C33] to-[#0E172E] text-white shadow-[0_10px_28px_rgba(0,0,0,0.85),0_0_24px_rgba(6,242,255,0.28)] transition hover:scale-105 active:scale-95 lg:right-8 lg:w-auto lg:px-4"
+        className="fixed bottom-24 right-4 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-cyan-300/40 bg-gradient-to-tr from-[#1B2A4A] via-[#131C33] to-[#0E172E] text-white shadow-[0_10px_28px_rgba(0,0,0,0.85),0_0_24px_rgba(6,242,255,0.28)] transition hover:scale-105 active:scale-95 lg:right-8"
       >
-        <Plus className="h-5 w-5 text-[#22D3EE]" strokeWidth={2.4} />
-        <span className="hidden text-xs font-semibold text-white lg:inline">New Title</span>
+        <Plus className="h-4.5 w-4.5 text-[#22D3EE]" strokeWidth={2.5} />
       </button>
 
       {/* TITLE CREATE / EDIT MODAL */}
@@ -661,14 +768,14 @@ export function HomeWorkspace({
                   {titleModalMode === 'create' ? 'Create Title' : 'Edit Title'}
                 </h2>
                 <p className="mt-1 text-xs text-[#8E95A5]">
-                  Group related works and tasks under a dedicated Title section.
+                  Group related works under a clean Title section.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setTitleModalMode(null)}
                 aria-label="Close title dialog"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#1E222B] text-[#8E95A5] transition hover:text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#1E222B] text-[#8E95A5] transition hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -701,7 +808,7 @@ export function HomeWorkspace({
                   type="text"
                   value={titleDesc}
                   onChange={(e) => setTitleDesc(e.target.value)}
-                  placeholder="What belongs in this Title?"
+                  placeholder="Short scope note"
                   className="h-11 w-full rounded-xl border border-[#1E222B] bg-[#07080B] px-3.5 text-base text-white placeholder-[#5A6070] outline-none transition focus:border-white/50 sm:text-sm"
                 />
               </div>
@@ -717,13 +824,13 @@ export function HomeWorkspace({
                         key={key}
                         type="button"
                         onClick={() => setTitleAccent(key)}
-                        className={`flex h-10 items-center justify-center gap-1.5 rounded-xl border text-xs font-medium transition ${
+                        className={`flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-medium transition ${
                           selected
                             ? 'border-white/60 bg-[#161A25] text-white'
                             : 'border-[#1E222B] bg-[#07080B] text-[#8E95A5] hover:text-white'
                         }`}
                       >
-                        <span className={`h-2.5 w-2.5 rounded-full ${st.dot}`} />
+                        <span className={`h-2 w-2 rounded-full ${st.dot}`} />
                         <span>{st.label}</span>
                       </button>
                     );
@@ -744,7 +851,7 @@ export function HomeWorkspace({
                   disabled={savingTitle}
                   className="h-11 flex-1 rounded-full bg-white text-sm font-semibold text-black transition hover:bg-neutral-200 disabled:opacity-50"
                 >
-                  {savingTitle ? 'Saving...' : titleModalMode === 'create' ? 'Create Title' : 'Save Changes'}
+                  {savingTitle ? 'Saving...' : titleModalMode === 'create' ? 'Create Title' : 'Save'}
                 </button>
               </div>
             </form>
@@ -752,7 +859,7 @@ export function HomeWorkspace({
         </div>
       )}
 
-      {/* WORK CREATE / EDIT MODAL */}
+      {/* WORK CREATE / EDIT MODAL WITH TIMING SET */}
       {workModalMode && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:p-4"
@@ -760,11 +867,11 @@ export function HomeWorkspace({
           aria-modal="true"
           aria-labelledby="work-modal-heading"
         >
-          <div className="animate-sheet-up max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[#222631] bg-[#0B0D11] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6">
+          <div className="animate-sheet-up max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[#222631] bg-[#0B0D11] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 id="work-modal-heading" className="text-lg font-semibold text-white">
-                  {workModalMode === 'create' ? 'Add Work' : 'Work Details'}
+                  {workModalMode === 'create' ? 'Add Work' : 'Work & Timing'}
                 </h2>
                 <p className="mt-1 text-xs text-[#8E95A5]">
                   Title: <strong className="text-white">{titleById[targetTitleId]?.name ?? ''}</strong>
@@ -774,7 +881,7 @@ export function HomeWorkspace({
                 type="button"
                 onClick={() => setWorkModalMode(null)}
                 aria-label="Close work dialog"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#1E222B] text-[#8E95A5] transition hover:text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#1E222B] text-[#8E95A5] transition hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -799,7 +906,7 @@ export function HomeWorkspace({
 
               <div>
                 <label htmlFor="work-item-details" className="mb-1.5 block text-xs font-medium text-[#9CA3B2]">
-                  Notes / scope
+                  Notes (optional)
                 </label>
                 <textarea
                   id="work-item-details"
@@ -807,7 +914,7 @@ export function HomeWorkspace({
                   rows={2}
                   value={workDetails}
                   onChange={(e) => setWorkDetails(e.target.value)}
-                  placeholder="Key deliverable, materials, or checklist..."
+                  placeholder="Short deliverable or checklist..."
                   className="w-full rounded-xl border border-[#1E222B] bg-[#07080B] p-3 text-base text-white placeholder-[#5A6070] outline-none transition focus:border-white/50 sm:text-sm"
                 />
               </div>
@@ -825,8 +932,8 @@ export function HomeWorkspace({
                     className="h-11 w-full rounded-xl border border-[#1E222B] bg-[#07080B] px-3 text-base text-white outline-none transition focus:border-white/50 sm:text-sm"
                   >
                     <option value="pending">Pending</option>
-                    <option value="in_progress">In Progress</option>
-                    <option value="completed">Completed</option>
+                    <option value="in_progress">Active</option>
+                    <option value="completed">Done</option>
                   </select>
                 </div>
 
@@ -859,7 +966,7 @@ export function HomeWorkspace({
                   onChange={(e) => setWorkAssignee(e.target.value)}
                   className="h-11 w-full rounded-xl border border-[#1E222B] bg-[#07080B] px-3 text-base text-white outline-none transition focus:border-white/50 sm:text-sm"
                 >
-                  <option value="">Unassigned</option>
+                  <option value="">None</option>
                   {staffOptions.map((opt) => (
                     <option key={opt.email} value={opt.email}>
                       {opt.label}
@@ -868,21 +975,91 @@ export function HomeWorkspace({
                 </select>
               </div>
 
-              <div>
-                <label htmlFor="work-item-due" className="mb-1.5 block text-xs font-medium text-[#9CA3B2]">
-                  Due date (optional)
-                </label>
+              {/* Timing Set + Auto-Completion */}
+              <div className="space-y-2.5 rounded-xl border border-[#1C212E] bg-[#07090E] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="work-item-timing"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-white"
+                  >
+                    <Timer className="h-3.5 w-3.5 text-[#22D3EE]" />
+                    <span>Timing Set</span>
+                  </label>
+                  {workDueLocal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWorkDueLocal('');
+                        setWorkAutoComplete(false);
+                      }}
+                      className="text-[11px] text-[#8E95A5] hover:text-white"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
                 <input
-                  id="work-item-due"
-                  name="workDueDate"
-                  type="date"
-                  value={workDueDate}
-                  onChange={(e) => setWorkDueDate(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-[#1E222B] bg-[#07080B] px-3 text-base text-white outline-none transition focus:border-white/50 sm:text-sm"
+                  id="work-item-timing"
+                  name="workTiming"
+                  type="datetime-local"
+                  value={workDueLocal}
+                  onChange={(e) => setWorkDueLocal(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-[#1E222B] bg-[#0B0D12] px-3 text-base text-white outline-none transition focus:border-white/50 sm:text-xs"
                 />
+
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    ['+30m', 30],
+                    ['+1h', 60],
+                    ['+3h', 180],
+                    ['+1d', 1440],
+                  ].map(([label, mins]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => applyTimingMinutes(Number(mins))}
+                      className="h-7 rounded-lg border border-[#222631] bg-[#0D1018] px-2.5 text-[11px] font-medium text-[#D1D5DF] transition hover:border-cyan-400/50 hover:text-[#22D3EE]"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <label
+                  htmlFor="work-auto-complete"
+                  className="flex cursor-pointer items-center gap-2.5 pt-0.5 text-xs text-[#D1D5DF]"
+                >
+                  <input
+                    id="work-auto-complete"
+                    name="workAutoComplete"
+                    type="checkbox"
+                    checked={workAutoComplete && Boolean(workDueLocal)}
+                    disabled={!workDueLocal}
+                    onChange={(e) => setWorkAutoComplete(e.target.checked)}
+                    className="h-4 w-4 accent-[#22D3EE] disabled:opacity-40"
+                  />
+                  <span className={!workDueLocal ? 'text-[#6F7687]' : 'text-[#D1D5DF]'}>
+                    Auto-complete when timing ends
+                  </span>
+                </label>
+
+                {workModalMode === 'edit' && editingWork && (editingWork.startAt || editingWork.completedAt) && (
+                  <div className="border-t border-[#171A24] pt-2 text-[10px] text-[#8E95A5]">
+                    {editingWork.startAt && (
+                      <span>Started {formatReadableTimestamp(editingWork.startAt)}</span>
+                    )}
+                    {editingWork.startAt && editingWork.completedAt && <span> · </span>}
+                    {editingWork.completedAt && (
+                      <span className="text-emerald-300">
+                        Completed {formatReadableTimestamp(editingWork.completedAt)}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
-              <div className="flex items-center gap-2.5 pt-2">
+              <div className="flex items-center gap-2.5 pt-1">
                 {workModalMode === 'edit' && editingWork && canDeleteWork(editingWork) && (
                   <button
                     type="button"
