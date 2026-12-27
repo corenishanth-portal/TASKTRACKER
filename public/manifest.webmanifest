@@ -1,7 +1,7 @@
 {
   "name": "Task Tracker",
   "short_name": "Task Tracker",
-  "description": "Role-governed task, budget, and resource tracker.",
+  "description": "Role-governed task, team, and milestone tracker.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",

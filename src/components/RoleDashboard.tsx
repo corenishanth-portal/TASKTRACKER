@@ -1,9 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Database,
   Home,
   LogOut,
-  Mail,
   Plus,
   Search,
   Shield,
@@ -11,20 +10,35 @@ import {
   Star,
   Trash2,
   User,
-  UserCheck,
   Users,
   UsersRound,
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
+import { HomeWorkspace } from './HomeWorkspace';
 import { LiquidNotchNav, type LiquidNavItem } from './LiquidNotchNav';
+import { TeamWorkspace } from './TeamWorkspace';
 import {
   StaffAllowlistEntry,
   TaskTrackerAuthState,
   UserAccount,
   UserRole,
-  computeRoleSummary,
   isSuperAdmin,
 } from '../core/authEngine';
+import type { WorkTeam } from '../core/teamTypes';
+import type { HomeWorkspaceState } from '../core/workTypes';
+import {
+  createTeamApi,
+  createWorkItemApi,
+  createWorkTitleApi,
+  deleteTeamApi,
+  deleteWorkItemApi,
+  deleteWorkTitleApi,
+  fetchTeamsApi,
+  fetchWorkspaceApi,
+  updateTeamApi,
+  updateWorkItemApi,
+  updateWorkTitleApi,
+} from '../services/apiService';
 
 interface RoleDashboardProps {
   currentUser: UserAccount;
@@ -70,6 +84,14 @@ export function RoleDashboard({
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showInviteForm, setShowInviteForm] = useState(false);
+
+  // Home workspace state (Recent Work View + Dynamic Titles)
+  const [workspace, setWorkspace] = useState<HomeWorkspaceState>({ titles: [], items: [] });
+  const [loadingWorkspace, setLoadingWorkspace] = useState(true);
+  const [teams, setTeams] = useState<WorkTeam[]>([]);
+  const [loadingTeams, setLoadingTeams] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   // Admin invite form state
   const [inviteEmail, setInviteEmail] = useState('');
@@ -79,7 +101,51 @@ export function RoleDashboard({
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
-  const summary = useMemo(() => computeRoleSummary(authState), [authState]);
+  const loadWorkspace = useCallback(async () => {
+    setLoadingWorkspace(true);
+    setLoadingTeams(true);
+    setSyncError(null);
+    try {
+      const [workspaceResult, teamsResult] = await Promise.allSettled([
+        fetchWorkspaceApi(),
+        fetchTeamsApi(),
+      ]);
+      const errors: string[] = [];
+
+      if (workspaceResult.status === 'fulfilled') {
+        setWorkspace({
+          titles: Array.isArray(workspaceResult.value.titles) ? workspaceResult.value.titles : [],
+          items: Array.isArray(workspaceResult.value.items) ? workspaceResult.value.items : [],
+        });
+      } else {
+        errors.push(
+          workspaceResult.reason instanceof Error
+            ? workspaceResult.reason.message
+            : 'Unable to load workspace.',
+        );
+      }
+
+      if (teamsResult.status === 'fulfilled') {
+        setTeams(Array.isArray(teamsResult.value) ? teamsResult.value : []);
+      } else {
+        errors.push(
+          teamsResult.reason instanceof Error ? teamsResult.reason.message : 'Unable to load teams.',
+        );
+      }
+
+      if (errors.length > 0) {
+        setSyncError(errors.join(' '));
+      }
+    } finally {
+      setLoadingWorkspace(false);
+      setLoadingTeams(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
   const staffEntries = useMemo(() => Object.values(authState.allowlist), [authState.allowlist]);
 
   const filteredStaff = useMemo(() => {
@@ -102,19 +168,14 @@ export function RoleDashboard({
       });
   }, [staffEntries, filterTab, searchQuery, authState.accounts]);
 
-  const importantPeople = useMemo(
-    () => staffEntries.filter((entry) => entry.isImportant),
-    [staffEntries],
-  );
-
   const navItems: ReadonlyArray<LiquidNavItem<AppTab>> = useMemo(
     () => [
       { id: 'home', label: 'Home', icon: Home },
-      { id: 'staffs', label: 'Staffs', icon: Users, badgeCount: summary.totalStaff },
-      { id: 'team', label: 'Team', icon: UsersRound, badgeCount: importantPeople.length },
+      { id: 'staffs', label: 'Staffs', icon: Users, badgeCount: staffEntries.length },
+      { id: 'team', label: 'Team', icon: UsersRound, badgeCount: teams.length },
       { id: 'profile', label: 'Profile', icon: User },
     ],
-    [summary.totalStaff, importantPeople.length],
+    [staffEntries.length, teams.length],
   );
 
   const handleInviteSubmit = async (e: React.FormEvent) => {
@@ -158,6 +219,7 @@ export function RoleDashboard({
     setFormError(null);
     try {
       await onRemoveStaff(entry.emailNormalized);
+      setTeams(await fetchTeamsApi());
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to remove staff member.');
     }
@@ -173,10 +235,10 @@ export function RoleDashboard({
     .join('');
 
   return (
-    <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-black text-white">
+    <div className="relative flex h-dvh w-full max-w-full min-w-0 flex-col overflow-hidden bg-black text-white">
       {/* Top App Bar (fits both Mobile and PC) */}
-      <header className="shrink-0 border-b border-[#16181F] bg-black/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <header className="w-full min-w-0 shrink-0 border-b border-[#16181F] bg-black/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-6xl min-w-0 items-center justify-between gap-2 px-4 py-3 sm:gap-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <BrandMark size={28} animated />
             <div className="min-w-0">
@@ -203,229 +265,59 @@ export function RoleDashboard({
         </div>
       </header>
 
-      {/* Scrollable Workspace Content (never clips header or bottom nav) */}
+      {/* Scrollable Workspace Content */}
       <main
-        key={activeTab}
-        className="animate-tab-enter min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-28 sm:px-6 sm:pt-6"
+        className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto overflow-x-hidden px-4 pt-4 pb-44 sm:px-6 sm:pt-6 sm:pb-36"
       >
-        <div className="mx-auto w-full max-w-6xl">
-          {activeTab === 'home' && (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-              <div className="space-y-4 lg:col-span-7">
-                {/* Identity Greeting Card */}
-                <section className="rounded-2xl border border-[#1B1E27] bg-gradient-to-b from-[#12141B] to-[#0A0C10] p-4 sm:p-6">
-                  <p className="break-words text-xs font-medium text-[#8E95A5]">
-                    {currentUserRoleLabel} Workspace · {currentUser.department}
-                  </p>
-                  <h1 className="mt-1 text-xl font-semibold tracking-tight text-white sm:text-2xl">
-                    {currentUser.fullName}
-                  </h1>
-                  <p className="mt-0.5 break-all text-xs text-[#6F7687]">{currentUser.emailDisplay}</p>
-
-                  <div className="mt-3.5 flex flex-wrap items-center gap-2 text-[11px] text-[#8E95A5]">
-                    <span className="rounded-full border border-[#222631] bg-black/50 px-2.5 py-0.5 text-white">
-                      Allowlist enforced
-                    </span>
-                    <span className="rounded-full border border-[#222631] bg-black/50 px-2.5 py-0.5 text-white">
-                      Super Admin locked
-                    </span>
-                  </div>
-                </section>
-
-                {/* Metrics Strip: 2x2 on Mobile, 4-across on PC */}
-                <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFilterTab('all');
-                      setActiveTab('staffs');
-                    }}
-                    className="min-w-0 rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-3.5 text-left transition hover:border-[#2C3140] active:scale-[0.985] sm:p-4"
-                  >
-                    <div className="flex items-center justify-between gap-1.5 text-[11px] text-[#8E95A5] sm:text-xs">
-                      <span className="truncate">Staffs</span>
-                      <Users className="h-4 w-4 shrink-0 text-[#6F7687]" />
-                    </div>
-                    <div className="mt-2 text-xl font-semibold tabular-nums text-white sm:text-2xl">
-                      {summary.totalStaff}
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFilterTab('all');
-                      setActiveTab('staffs');
-                    }}
-                    className="min-w-0 rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-3.5 text-left transition hover:border-[#2C3140] active:scale-[0.985] sm:p-4"
-                  >
-                    <div className="flex items-center justify-between gap-1.5 text-[11px] text-[#8E95A5] sm:text-xs">
-                      <span className="truncate">Active</span>
-                      <UserCheck className="h-4 w-4 shrink-0 text-[#6F7687]" />
-                    </div>
-                    <div className="mt-2 text-xl font-semibold tabular-nums text-white sm:text-2xl">
-                      {summary.activeAccounts}
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFilterTab('all');
-                      setActiveTab('staffs');
-                    }}
-                    className="min-w-0 rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-3.5 text-left transition hover:border-[#2C3140] active:scale-[0.985] sm:p-4"
-                  >
-                    <div className="flex items-center justify-between gap-1.5 text-[11px] text-[#8E95A5] sm:text-xs">
-                      <span className="truncate">Pending</span>
-                      <Mail className="h-4 w-4 shrink-0 text-[#6F7687]" />
-                    </div>
-                    <div className="mt-2 text-xl font-semibold tabular-nums text-white sm:text-2xl">
-                      {summary.pendingInvites}
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('team')}
-                    className="min-w-0 rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-3.5 text-left transition hover:border-[#2C3140] active:scale-[0.985] sm:p-4"
-                  >
-                    <div className="flex items-center justify-between gap-1.5 text-[11px] text-[#8E95A5] sm:text-xs">
-                      <span className="truncate">Important</span>
-                      <Star className="h-4 w-4 shrink-0 text-[#22D3EE]" />
-                    </div>
-                    <div className="mt-2 text-xl font-semibold tabular-nums text-white sm:text-2xl">
-                      {summary.importantCount}
-                    </div>
-                  </button>
-                </section>
-              </div>
-
-              {/* Primary Role Action Card */}
-              <div className="lg:col-span-5">
-                {currentUser.role === 'admin' ? (
-                  <section className="rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-4 sm:p-6">
-                    <div className="flex items-center gap-2.5">
-                      <Shield className="h-4 w-4 text-white" />
-                      <h2 className="text-base font-semibold text-white">Authorize Staff Email</h2>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-[#8E95A5]">
-                      Only emails added here can create an account via email/password or Google.
-                    </p>
-
-                    <form onSubmit={handleInviteSubmit} className="mt-4 space-y-3.5">
-                      <div>
-                        <label htmlFor="invite-email" className="mb-1.5 block text-xs font-medium text-[#9CA3B2]">
-                          Staff email address
-                        </label>
-                        <input
-                          id="invite-email"
-                          name="inviteEmail"
-                          type="email"
-                          value={inviteEmail}
-                          onChange={(e) => setInviteEmail(e.target.value)}
-                          placeholder="colleague@company.com"
-                          className="h-11 w-full rounded-xl border border-[#1E222B] bg-[#06070A] px-3.5 text-base text-white placeholder-[#5A6070] outline-none transition focus:border-white/50 sm:text-sm"
-                          required
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label htmlFor="invite-role" className="mb-1.5 block text-xs font-medium text-[#9CA3B2]">
-                            Role
-                          </label>
-                          <select
-                            id="invite-role"
-                            name="inviteRole"
-                            value={inviteRole}
-                            onChange={(e) => setInviteRole(e.target.value as UserRole)}
-                            className="h-11 w-full rounded-xl border border-[#1E222B] bg-[#06070A] px-3 text-base text-white outline-none transition focus:border-white/50 sm:text-sm"
-                          >
-                            <option value="employee">Employee</option>
-                            <option value="incharge">Incharge</option>
-                            <option value="admin">Admin</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label htmlFor="invite-dept" className="mb-1.5 block text-xs font-medium text-[#9CA3B2]">
-                            Department
-                          </label>
-                          <input
-                            id="invite-dept"
-                            name="inviteDept"
-                            type="text"
-                            value={inviteDept}
-                            onChange={(e) => setInviteDept(e.target.value)}
-                            placeholder="Operations"
-                            className="h-11 w-full rounded-xl border border-[#1E222B] bg-[#06070A] px-3.5 text-base text-white placeholder-[#5A6070] outline-none transition focus:border-white/50 sm:text-sm"
-                          />
-                        </div>
-                      </div>
-
-                      <label
-                        htmlFor="invite-important"
-                        className="flex cursor-pointer items-center justify-between rounded-xl border border-[#1E222B] bg-[#06070A] px-3.5 py-3 text-xs text-[#D1D5DF]"
-                      >
-                        <span>Mark as Important Person</span>
-                        <input
-                          id="invite-important"
-                          name="inviteImportant"
-                          type="checkbox"
-                          checked={inviteImportant}
-                          onChange={(e) => setInviteImportant(e.target.checked)}
-                          className="h-4 w-4 accent-white"
-                        />
-                      </label>
-
-                      {formError && (
-                        <div
-                          role="alert"
-                          className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200"
-                        >
-                          {formError}
-                        </div>
-                      )}
-
-                      {formSuccess && (
-                        <div
-                          role="status"
-                          className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200"
-                        >
-                          {formSuccess}
-                        </div>
-                      )}
-
-                      <button
-                        type="submit"
-                        className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-white px-6 text-sm font-semibold text-black transition hover:bg-neutral-200 active:scale-[0.985]"
-                      >
-                        <Plus className="h-4 w-4" />
-                        <span>Authorize Email</span>
-                      </button>
-                    </form>
-                  </section>
-                ) : (
-                  <section className="rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-4 sm:p-6">
-                    <h2 className="text-base font-semibold text-white">
-                      {currentUser.role === 'incharge' ? 'Incharge Access Active' : 'Employee Access Active'}
-                    </h2>
-                    <p className="mt-2 text-xs leading-relaxed text-[#8E95A5]">
-                      {currentUser.role === 'incharge'
-                        ? 'Your Incharge account is verified. Task assignment, progress & expense review, and approvals appear here next.'
-                        : 'Your Employee account is verified. Assigned tasks, budget allocations, proof uploads, and delay updates appear here next.'}
-                    </p>
-                  </section>
-                )}
-              </div>
+        <div key={activeTab} className="mx-auto w-full min-w-0 max-w-6xl">
+          {syncError && (
+            <div
+              role="alert"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200"
+            >
+              <span className="min-w-0 flex-1 break-words">{syncError}</span>
+              <button
+                type="button"
+                onClick={() => void loadWorkspace()}
+                className="shrink-0 rounded-full border border-red-400/40 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-red-500/20"
+              >
+                Retry
+              </button>
             </div>
+          )}
+
+          {activeTab === 'home' && (
+            <HomeWorkspace
+              currentUser={currentUser}
+              authState={authState}
+              workspace={workspace}
+              loadingWorkspace={loadingWorkspace}
+              onCreateTitle={async (input) => {
+                setWorkspace(await createWorkTitleApi(input));
+              }}
+              onUpdateTitle={async (id, patch) => {
+                setWorkspace(await updateWorkTitleApi(id, patch));
+              }}
+              onDeleteTitle={async (id) => {
+                setWorkspace(await deleteWorkTitleApi(id));
+              }}
+              onCreateWork={async (input) => {
+                setWorkspace(await createWorkItemApi(input));
+              }}
+              onUpdateWork={async (id, patch) => {
+                setWorkspace(await updateWorkItemApi(id, patch));
+              }}
+              onDeleteWork={async (id) => {
+                setWorkspace(await deleteWorkItemApi(id));
+              }}
+            />
           )}
 
           {activeTab === 'staffs' && (
             <div className="space-y-4">
-              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                <div className="flex h-11 flex-1 items-center gap-2.5 rounded-xl border border-[#1E222B] bg-[#0A0C10] px-3.5 focus-within:border-white/50 md:max-w-sm">
+              {/* Top Controls: Search + Admin Authorize Staff Toggle */}
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex h-11 w-full items-center gap-2.5 rounded-xl border border-[#1E222B] bg-[#0A0C10] px-3.5 focus-within:border-white/50 lg:max-w-sm">
                   <Search className="h-4 w-4 shrink-0 text-[#6F7687]" />
                   <input
                     id="staff-search"
@@ -439,23 +331,120 @@ export function RoleDashboard({
                   />
                 </div>
 
-                <div className="grid grid-cols-5 gap-1 rounded-xl border border-[#161922] bg-[#06070A] p-1 md:flex md:gap-1.5">
-                  {(['all', 'admin', 'incharge', 'employee', 'important'] as FilterTab[]).map((tab) => (
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                  <div className="grid grid-cols-5 gap-1 rounded-xl border border-[#161922] bg-[#06070A] p-1 md:flex md:gap-1.5">
+                    {(['all', 'admin', 'incharge', 'employee', 'important'] as FilterTab[]).map((tab) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        onClick={() => setFilterTab(tab)}
+                        className={`h-8 rounded-lg px-1.5 text-[11px] font-medium whitespace-nowrap transition sm:px-3 sm:text-xs ${
+                          filterTab === tab
+                            ? 'border border-[#262B37] bg-[#14171F] text-white'
+                            : 'text-[#7D8596] hover:text-white'
+                        }`}
+                      >
+                        {tab === 'all' ? 'All' : tab === 'important' ? 'Important' : ROLE_LABELS[tab]}
+                      </button>
+                    ))}
+                  </div>
+
+                  {currentUser.role === 'admin' && (
                     <button
-                      key={tab}
                       type="button"
-                      onClick={() => setFilterTab(tab)}
-                      className={`h-8 rounded-lg px-1.5 text-[11px] font-medium whitespace-nowrap transition sm:px-3 sm:text-xs ${
-                        filterTab === tab
-                          ? 'border border-[#262B37] bg-[#14171F] text-white'
-                          : 'text-[#7D8596] hover:text-white'
-                      }`}
+                      onClick={() => setShowInviteForm((prev) => !prev)}
+                      className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-black transition hover:bg-neutral-200 active:scale-[0.985]"
                     >
-                      {tab === 'all' ? 'All' : tab === 'important' ? 'Important' : ROLE_LABELS[tab]}
+                      <Plus className="h-4 w-4" />
+                      <span>{showInviteForm ? 'Close' : 'Authorize Staff'}</span>
                     </button>
-                  ))}
+                  )}
                 </div>
               </div>
+
+              {/* Admin Authorize Staff Collapsible Form */}
+              {currentUser.role === 'admin' && showInviteForm && (
+                <section className="animate-tab-enter rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-4 sm:p-5">
+                  <div className="flex items-center gap-2.5">
+                    <Shield className="h-4 w-4 text-white" />
+                    <h2 className="text-sm font-semibold text-white">Authorize Staff Email</h2>
+                  </div>
+                  <form onSubmit={handleInviteSubmit} className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-12">
+                    <div className="md:col-span-4">
+                      <label htmlFor="invite-email" className="mb-1 block text-xs font-medium text-[#9CA3B2]">
+                        Staff email address
+                      </label>
+                      <input
+                        id="invite-email"
+                        name="inviteEmail"
+                        type="email"
+                        value={inviteEmail}
+                        onChange={(e) => setInviteEmail(e.target.value)}
+                        placeholder="colleague@company.com"
+                        className="h-11 w-full rounded-xl border border-[#1E222B] bg-[#06070A] px-3.5 text-base text-white placeholder-[#5A6070] outline-none transition focus:border-white/50 sm:text-sm"
+                        required
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 md:col-span-4">
+                      <div>
+                        <label htmlFor="invite-role" className="mb-1 block text-xs font-medium text-[#9CA3B2]">
+                          Role
+                        </label>
+                        <select
+                          id="invite-role"
+                          name="inviteRole"
+                          value={inviteRole}
+                          onChange={(e) => setInviteRole(e.target.value as UserRole)}
+                          className="h-11 w-full rounded-xl border border-[#1E222B] bg-[#06070A] px-3 text-base text-white outline-none transition focus:border-white/50 sm:text-sm"
+                        >
+                          <option value="employee">Employee</option>
+                          <option value="incharge">Incharge</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor="invite-dept" className="mb-1 block text-xs font-medium text-[#9CA3B2]">
+                          Department
+                        </label>
+                        <input
+                          id="invite-dept"
+                          name="inviteDept"
+                          type="text"
+                          value={inviteDept}
+                          onChange={(e) => setInviteDept(e.target.value)}
+                          placeholder="Operations"
+                          className="h-11 w-full rounded-xl border border-[#1E222B] bg-[#06070A] px-3.5 text-base text-white placeholder-[#5A6070] outline-none transition focus:border-white/50 sm:text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-end gap-2.5 md:col-span-4">
+                      <label
+                        htmlFor="invite-important"
+                        className="flex h-11 flex-1 cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#1E222B] bg-[#06070A] px-3 text-xs text-[#D1D5DF]"
+                      >
+                        <span className="truncate">Important</span>
+                        <input
+                          id="invite-important"
+                          name="inviteImportant"
+                          type="checkbox"
+                          checked={inviteImportant}
+                          onChange={(e) => setInviteImportant(e.target.checked)}
+                          className="h-4 w-4 accent-white"
+                        />
+                      </label>
+                      <button
+                        type="submit"
+                        className="h-11 shrink-0 rounded-full bg-white px-5 text-xs font-semibold text-black transition hover:bg-neutral-200"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </form>
+                </section>
+              )}
 
               {formError && (
                 <div
@@ -463,6 +452,15 @@ export function RoleDashboard({
                   className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200"
                 >
                   {formError}
+                </div>
+              )}
+
+              {formSuccess && (
+                <div
+                  role="status"
+                  className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200"
+                >
+                  {formSuccess}
                 </div>
               )}
 
@@ -563,106 +561,27 @@ export function RoleDashboard({
           )}
 
           {activeTab === 'team' && (
-            <div className="space-y-5">
-              {/* Team Role Breakdown */}
-              <section className="grid grid-cols-3 gap-3 sm:gap-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterTab('admin');
-                    setActiveTab('staffs');
-                  }}
-                  className="rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-3.5 text-left transition hover:border-[#2C3140] sm:p-4"
-                >
-                  <div className="text-[11px] text-[#8E95A5] sm:text-xs">Admins</div>
-                  <div className="mt-1.5 text-xl font-semibold tabular-nums text-white sm:text-2xl">
-                    {summary.byRole.admin}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterTab('incharge');
-                    setActiveTab('staffs');
-                  }}
-                  className="rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-3.5 text-left transition hover:border-[#2C3140] sm:p-4"
-                >
-                  <div className="text-[11px] text-[#8E95A5] sm:text-xs">Incharges</div>
-                  <div className="mt-1.5 text-xl font-semibold tabular-nums text-white sm:text-2xl">
-                    {summary.byRole.incharge}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterTab('employee');
-                    setActiveTab('staffs');
-                  }}
-                  className="rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-3.5 text-left transition hover:border-[#2C3140] sm:p-4"
-                >
-                  <div className="text-[11px] text-[#8E95A5] sm:text-xs">Employees</div>
-                  <div className="mt-1.5 text-xl font-semibold tabular-nums text-white sm:text-2xl">
-                    {summary.byRole.employee}
-                  </div>
-                </button>
-              </section>
-
-              {/* Important People */}
-              <section className="rounded-2xl border border-[#1B1E27] bg-[#0A0C10] p-4 sm:p-6">
-                <h2 className="text-base font-semibold text-white">Key Team &amp; Important People</h2>
-                <p className="mt-1 text-xs text-[#8E95A5]">
-                  Priority decision-makers highlighted by Admin for fast coordination.
-                </p>
-
-                {importantPeople.length === 0 ? (
-                  <p className="mt-6 py-6 text-center text-xs text-[#6F7687]">
-                    No important contacts marked yet.
-                  </p>
-                ) : (
-                  <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {importantPeople.map((person) => {
-                      const account = authState.accounts[person.emailNormalized];
-                      const personRoleLabel = isSuperAdmin(authState, person.emailNormalized)
-                        ? 'Super Admin'
-                        : ROLE_LABELS[person.role];
-                      return (
-                        <div
-                          key={person.emailNormalized}
-                          className="flex items-center justify-between gap-3 rounded-xl border border-[#181B24] bg-[#06070A] p-3.5"
-                        >
-                          <div className="min-w-0">
-                            <div className="truncate text-sm font-medium text-white">
-                              {account?.fullName ?? person.emailDisplay}
-                            </div>
-                            <div className="mt-0.5 truncate text-xs text-[#8E95A5]">
-                              {personRoleLabel} · {person.department}
-                            </div>
-                            <div className="mt-0.5 truncate text-xs text-[#6F7687]">
-                              {person.emailDisplay}
-                            </div>
-                          </div>
-                          {currentUser.role === 'admin' ? (
-                            <button
-                              type="button"
-                              onClick={() => handleImportanceToggle(person)}
-                              aria-label={`Unmark ${person.emailDisplay} as important`}
-                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-cyan-300/30 bg-cyan-400/10 text-[#22D3EE]"
-                            >
-                              <Star className="h-4 w-4 fill-[#22D3EE]" />
-                            </button>
-                          ) : (
-                            <Star
-                              className="h-4 w-4 shrink-0 fill-[#22D3EE] text-[#22D3EE]"
-                              aria-label="Important person"
-                            />
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            </div>
+            <TeamWorkspace
+              currentUser={currentUser}
+              authState={authState}
+              teams={teams}
+              workItems={workspace.items}
+              loadingTeams={loadingTeams}
+              onCreateTeam={async (input) => {
+                setTeams(await createTeamApi(input));
+              }}
+              onUpdateTeam={async (teamId, patch) => {
+                setTeams(await updateTeamApi(teamId, patch));
+              }}
+              onDeleteTeam={async (teamId) => {
+                setTeams(await deleteTeamApi(teamId));
+              }}
+              onFilterStaffByRole={(role) => {
+                setFilterTab(role);
+                setActiveTab('staffs');
+              }}
+              onToggleImportantStaff={handleImportanceToggle}
+            />
           )}
 
           {activeTab === 'profile' && (

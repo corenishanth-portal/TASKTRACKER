@@ -133,7 +133,7 @@ export function LiquidNotchNav<T extends string>({
     >
       <div
         ref={containerRef}
-        className="pointer-events-auto relative mx-auto w-full max-w-[440px] select-none"
+        className="pointer-events-auto relative mx-auto w-full max-w-[420px] select-none"
         style={{ height: `${BAR_HEIGHT}px` }}
       >
         {/* Ambient shadow behind dock */}

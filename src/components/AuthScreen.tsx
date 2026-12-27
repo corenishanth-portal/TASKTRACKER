@@ -94,10 +94,10 @@ export function AuthScreen({
         <div className="my-auto flex flex-col items-center text-center">
           <EclipseHero variant="showcase" />
           <h2 className="mt-6 max-w-md text-balance text-3xl font-semibold tracking-tight text-white">
-            Accountable execution for teams and budgets.
+            Accountable execution for teams and milestones.
           </h2>
           <p className="mt-3 max-w-md text-sm leading-relaxed text-[#8E95A5]">
-            Role-governed access for Admins, Incharges, and Employees. Track task deadlines, resources, expenses, and verified completions from one obsidian workspace.
+            Role-governed access for Admins, Incharges, and Employees. Organize teams, assign work, and track verified completions from one obsidian workspace.
           </p>
         </div>
 
@@ -112,7 +112,7 @@ export function AuthScreen({
           </div>
           <div>
             <div className="text-xs font-medium text-white">Employee</div>
-            <div className="mt-1 text-xs text-[#6F7687]">Progress, proofs &amp; expenses</div>
+            <div className="mt-1 text-xs text-[#6F7687]">Progress, proofs &amp; completions</div>
           </div>
         </div>
       </aside>
@@ -137,7 +137,7 @@ export function AuthScreen({
             </h1>
             <p className="mt-1 text-xs leading-relaxed text-[#8E95A5] sm:mt-1.5 sm:text-sm">
               {mode === 'signin'
-                ? 'Sign in to continue tracking tasks, budgets, and team milestones.'
+                ? 'Sign in to continue tracking tasks, teams, and team milestones.'
                 : 'Activate your account using an email authorized by your Admin.'}
             </p>
           </div>

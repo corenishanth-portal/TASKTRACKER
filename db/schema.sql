@@ -5,8 +5,12 @@ CREATE TABLE IF NOT EXISTS system_bootstrap (
   id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   admin_claimed BOOLEAN NOT NULL DEFAULT FALSE,
   first_admin_email VARCHAR(254),
-  claimed_at TIMESTAMPTZ
+  claimed_at TIMESTAMPTZ,
+  home_seeded BOOLEAN NOT NULL DEFAULT FALSE
 );
+
+ALTER TABLE system_bootstrap
+  ADD COLUMN IF NOT EXISTS home_seeded BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS staff_allowlist (
   email_normalized VARCHAR(254) PRIMARY KEY,
@@ -33,4 +37,50 @@ CREATE TABLE IF NOT EXISTS user_accounts (
   salt TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   last_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS work_titles (
+  id TEXT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  accent VARCHAR(24) NOT NULL DEFAULT 'cyan' CHECK (accent IN ('cyan', 'indigo', 'emerald', 'amber')),
+  created_by_email VARCHAR(254) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS work_items (
+  id TEXT PRIMARY KEY,
+  title_id TEXT NOT NULL REFERENCES work_titles(id) ON DELETE CASCADE,
+  work_name VARCHAR(140) NOT NULL,
+  details TEXT NOT NULL DEFAULT '',
+  status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'in_progress', 'completed')),
+  priority VARCHAR(20) NOT NULL DEFAULT 'medium' CHECK (priority IN ('low', 'medium', 'high')),
+  assigned_to_email VARCHAR(254),
+  due_date VARCHAR(32),
+  created_by_email VARCHAR(254) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE work_items
+  DROP COLUMN IF EXISTS budget;
+
+CREATE TABLE IF NOT EXISTS teams (
+  id TEXT PRIMARY KEY,
+  name VARCHAR(80) NOT NULL,
+  department VARCHAR(80) NOT NULL DEFAULT 'Operations',
+  description TEXT NOT NULL DEFAULT '',
+  team_lead_email VARCHAR(254) NOT NULL REFERENCES staff_allowlist(email_normalized) ON DELETE RESTRICT,
+  status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'on_hold')),
+  accent VARCHAR(24) NOT NULL DEFAULT 'cyan' CHECK (accent IN ('cyan', 'indigo', 'emerald', 'amber')),
+  created_by_email VARCHAR(254) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS team_members (
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  staff_email VARCHAR(254) NOT NULL REFERENCES staff_allowlist(email_normalized) ON DELETE CASCADE,
+  added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (team_id, staff_email)
 );

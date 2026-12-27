@@ -79,7 +79,7 @@ export default function App() {
   const currentUser = getCurrentUser(authState);
 
   return (
-    <div className="flex min-h-dvh w-full flex-col overflow-x-clip bg-black text-white">
+    <div className="flex min-h-dvh w-full max-w-full min-w-0 flex-col overflow-x-clip bg-black text-white">
       {dbError && (
         <div
           role="alert"

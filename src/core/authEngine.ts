@@ -630,7 +630,7 @@ export function createSampleRosterState(
   const { nextState: withEmp2 } = authorizeStaffEmail(withEmp, 'admin@tasktracker.io', {
     email: 'finance@tasktracker.io',
     role: 'employee',
-    department: 'Budget Control',
+    department: 'Quality Control',
     isImportant: true,
     nowIso,
   });

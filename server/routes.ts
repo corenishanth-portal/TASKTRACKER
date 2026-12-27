@@ -4,15 +4,28 @@ import {
   dbAuthorizeStaff,
   dbClaimFirstAdmin,
   dbCreateAuthorizedAccount,
+  dbCreateTeam,
+  dbCreateWorkItem,
+  dbCreateWorkTitle,
+  dbDeleteTeam,
+  dbDeleteWorkItem,
+  dbDeleteWorkTitle,
   dbGoogleAuth,
   dbRemoveStaffMember,
   dbResetPassword,
   dbSignInWithPassword,
   dbUpdateStaffMember,
+  dbUpdateTeam,
+  dbUpdateWorkItem,
+  dbUpdateWorkTitle,
   getDatabaseHealth,
   initDatabase,
   readAuthStateSnapshot,
+  readHomeWorkspaceSnapshot,
+  readTeamsSnapshot,
 } from './db.ts';
+import type { TitleAccent, WorkPriority, WorkStatus } from '../src/core/workTypes.ts';
+import type { TeamAccent, TeamStatus } from '../src/core/teamTypes.ts';
 import { clearSessionCookie, getSessionEmail, setSessionCookie } from './session.ts';
 
 type AsyncHandler = (req: Request, res: Response, next: NextFunction) => Promise<void>;
@@ -179,6 +192,185 @@ export function createApiRouter() {
       await dbRemoveStaffMember(actorEmail, targetEmail);
       const state = await readAuthStateSnapshot(actorEmail);
       res.json({ state });
+    }),
+  );
+
+  router.get(
+    '/workspace',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const workspace = await readHomeWorkspaceSnapshot(actorEmail);
+      res.json({ workspace });
+    }),
+  );
+
+  router.post(
+    '/titles',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const { name, description, accent } = (req.body ?? {}) as {
+        name?: string;
+        description?: string;
+        accent?: TitleAccent;
+      };
+      await dbCreateWorkTitle(actorEmail, {
+        name: String(name ?? ''),
+        description: description !== undefined ? String(description) : '',
+        accent,
+      });
+      const workspace = await readHomeWorkspaceSnapshot(actorEmail);
+      res.json({ workspace });
+    }),
+  );
+
+  router.patch(
+    '/titles/:id',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const titleId = decodeURIComponent(String(req.params.id ?? ''));
+      const patch = (req.body ?? {}) as {
+        name?: string;
+        description?: string;
+        accent?: TitleAccent;
+      };
+      await dbUpdateWorkTitle(actorEmail, titleId, patch);
+      const workspace = await readHomeWorkspaceSnapshot(actorEmail);
+      res.json({ workspace });
+    }),
+  );
+
+  router.delete(
+    '/titles/:id',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const titleId = decodeURIComponent(String(req.params.id ?? ''));
+      await dbDeleteWorkTitle(actorEmail, titleId);
+      const workspace = await readHomeWorkspaceSnapshot(actorEmail);
+      res.json({ workspace });
+    }),
+  );
+
+  router.post(
+    '/works',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const body = (req.body ?? {}) as {
+        titleId?: string;
+        workName?: string;
+        details?: string;
+        status?: WorkStatus;
+        priority?: WorkPriority;
+        assignedToEmail?: string | null;
+        dueDate?: string | null;
+      };
+      await dbCreateWorkItem(actorEmail, {
+        titleId: String(body.titleId ?? ''),
+        workName: String(body.workName ?? ''),
+        details: body.details !== undefined ? String(body.details) : '',
+        status: body.status,
+        priority: body.priority,
+        assignedToEmail: body.assignedToEmail ?? null,
+        dueDate: body.dueDate ?? null,
+      });
+      const workspace = await readHomeWorkspaceSnapshot(actorEmail);
+      res.json({ workspace });
+    }),
+  );
+
+  router.patch(
+    '/works/:id',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const workId = decodeURIComponent(String(req.params.id ?? ''));
+      const patch = (req.body ?? {}) as {
+        workName?: string;
+        details?: string;
+        status?: WorkStatus;
+        priority?: WorkPriority;
+        assignedToEmail?: string | null;
+        dueDate?: string | null;
+      };
+      await dbUpdateWorkItem(actorEmail, workId, patch);
+      const workspace = await readHomeWorkspaceSnapshot(actorEmail);
+      res.json({ workspace });
+    }),
+  );
+
+  router.delete(
+    '/works/:id',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const workId = decodeURIComponent(String(req.params.id ?? ''));
+      await dbDeleteWorkItem(actorEmail, workId);
+      const workspace = await readHomeWorkspaceSnapshot(actorEmail);
+      res.json({ workspace });
+    }),
+  );
+
+  router.get(
+    '/teams',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const teams = await readTeamsSnapshot(actorEmail);
+      res.json({ teams });
+    }),
+  );
+
+  router.post(
+    '/teams',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const body = (req.body ?? {}) as {
+        name?: string;
+        department?: string;
+        description?: string;
+        teamLeadEmail?: string;
+        memberEmails?: string[];
+        status?: TeamStatus;
+        accent?: TeamAccent;
+      };
+      await dbCreateTeam(actorEmail, {
+        name: String(body.name ?? ''),
+        department: String(body.department ?? ''),
+        description: body.description !== undefined ? String(body.description) : '',
+        teamLeadEmail: String(body.teamLeadEmail ?? ''),
+        memberEmails: Array.isArray(body.memberEmails) ? body.memberEmails.map(String) : [],
+        status: body.status,
+        accent: body.accent,
+      });
+      const teams = await readTeamsSnapshot(actorEmail);
+      res.json({ teams });
+    }),
+  );
+
+  router.patch(
+    '/teams/:id',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const teamId = decodeURIComponent(String(req.params.id ?? ''));
+      const patch = (req.body ?? {}) as {
+        name?: string;
+        department?: string;
+        description?: string;
+        teamLeadEmail?: string;
+        memberEmails?: string[];
+        status?: TeamStatus;
+        accent?: TeamAccent;
+      };
+      await dbUpdateTeam(actorEmail, teamId, patch);
+      const teams = await readTeamsSnapshot(actorEmail);
+      res.json({ teams });
+    }),
+  );
+
+  router.delete(
+    '/teams/:id',
+    asyncRoute(async (req, res) => {
+      const actorEmail = getSessionEmail(req);
+      const teamId = decodeURIComponent(String(req.params.id ?? ''));
+      await dbDeleteTeam(actorEmail, teamId);
+      const teams = await readTeamsSnapshot(actorEmail);
+      res.json({ teams });
     }),
   );
 

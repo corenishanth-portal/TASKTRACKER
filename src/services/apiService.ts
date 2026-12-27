@@ -1,4 +1,6 @@
 import { TaskTrackerAuthState, UserRole } from '../core/authEngine';
+import type { HomeWorkspaceState, TitleAccent, WorkPriority, WorkStatus } from '../core/workTypes';
+import type { TeamFormInput, WorkTeam } from '../core/teamTypes';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -10,11 +12,31 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     ...init,
   });
 
-  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) {
-    throw new Error(data.error || `Request failed with status ${response.status}`);
+  const rawText = await response.text();
+  const contentType = response.headers.get('content-type') || '';
+  let parsed: (T & { error?: string }) | null = null;
+
+  if (rawText.trim()) {
+    if (contentType.includes('application/json') || /^[\s]*[\[{]/.test(rawText)) {
+      try {
+        parsed = JSON.parse(rawText) as T & { error?: string };
+      } catch {
+        parsed = null;
+      }
+    }
   }
-  return data;
+
+  if (!response.ok) {
+    throw new Error(parsed?.error || `Request failed with status ${response.status}`);
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error(
+      `Invalid API response from ${url}. Restart the backend server if routes were updated.`,
+    );
+  }
+
+  return parsed;
 }
 
 export async function fetchAuthState(): Promise<TaskTrackerAuthState> {
@@ -112,4 +134,129 @@ export async function removeStaffApi(targetEmail: string): Promise<TaskTrackerAu
     },
   );
   return data.state;
+}
+
+export async function fetchWorkspaceApi(): Promise<HomeWorkspaceState> {
+  const data = await requestJson<{ workspace: HomeWorkspaceState }>('/api/workspace');
+  return data.workspace;
+}
+
+export async function createWorkTitleApi(input: {
+  name: string;
+  description?: string;
+  accent?: TitleAccent;
+}): Promise<HomeWorkspaceState> {
+  const data = await requestJson<{ workspace: HomeWorkspaceState }>('/api/titles', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data.workspace;
+}
+
+export async function updateWorkTitleApi(
+  titleId: string,
+  patch: { name?: string; description?: string; accent?: TitleAccent },
+): Promise<HomeWorkspaceState> {
+  const data = await requestJson<{ workspace: HomeWorkspaceState }>(
+    `/api/titles/${encodeURIComponent(titleId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    },
+  );
+  return data.workspace;
+}
+
+export async function deleteWorkTitleApi(titleId: string): Promise<HomeWorkspaceState> {
+  const data = await requestJson<{ workspace: HomeWorkspaceState }>(
+    `/api/titles/${encodeURIComponent(titleId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+  return data.workspace;
+}
+
+export async function createWorkItemApi(input: {
+  titleId: string;
+  workName: string;
+  details?: string;
+  status?: WorkStatus;
+  priority?: WorkPriority;
+  assignedToEmail?: string | null;
+  dueDate?: string | null;
+}): Promise<HomeWorkspaceState> {
+  const data = await requestJson<{ workspace: HomeWorkspaceState }>('/api/works', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data.workspace;
+}
+
+export async function updateWorkItemApi(
+  workId: string,
+  patch: {
+    workName?: string;
+    details?: string;
+    status?: WorkStatus;
+    priority?: WorkPriority;
+    assignedToEmail?: string | null;
+    dueDate?: string | null;
+  },
+): Promise<HomeWorkspaceState> {
+  const data = await requestJson<{ workspace: HomeWorkspaceState }>(
+    `/api/works/${encodeURIComponent(workId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    },
+  );
+  return data.workspace;
+}
+
+export async function deleteWorkItemApi(workId: string): Promise<HomeWorkspaceState> {
+  const data = await requestJson<{ workspace: HomeWorkspaceState }>(
+    `/api/works/${encodeURIComponent(workId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+  return data.workspace;
+}
+
+export async function fetchTeamsApi(): Promise<WorkTeam[]> {
+  const data = await requestJson<{ teams: WorkTeam[] }>('/api/teams');
+  return data.teams;
+}
+
+export async function createTeamApi(input: TeamFormInput): Promise<WorkTeam[]> {
+  const data = await requestJson<{ teams: WorkTeam[] }>('/api/teams', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data.teams;
+}
+
+export async function updateTeamApi(
+  teamId: string,
+  patch: Partial<TeamFormInput>,
+): Promise<WorkTeam[]> {
+  const data = await requestJson<{ teams: WorkTeam[] }>(
+    `/api/teams/${encodeURIComponent(teamId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    },
+  );
+  return data.teams;
+}
+
+export async function deleteTeamApi(teamId: string): Promise<WorkTeam[]> {
+  const data = await requestJson<{ teams: WorkTeam[] }>(
+    `/api/teams/${encodeURIComponent(teamId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+  return data.teams;
 }

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
@@ -15,6 +16,19 @@ import {
   normalizeEmail,
   validatePasswordStrength,
 } from '../src/core/authEngine.ts';
+import type {
+  HomeWorkspaceState,
+  TitleAccent,
+  WorkItem,
+  WorkPriority,
+  WorkStatus,
+  WorkTitle,
+} from '../src/core/workTypes.ts';
+import {
+  type TeamFormInput,
+  type WorkTeam,
+  validateTeamInput,
+} from '../src/core/teamTypes.ts';
 import {
   generateSaltHex,
   hashPasswordWithSalt,
@@ -39,8 +53,12 @@ CREATE TABLE IF NOT EXISTS system_bootstrap (
   id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   admin_claimed BOOLEAN NOT NULL DEFAULT FALSE,
   first_admin_email VARCHAR(254),
-  claimed_at TIMESTAMPTZ
+  claimed_at TIMESTAMPTZ,
+  home_seeded BOOLEAN NOT NULL DEFAULT FALSE
 );
+
+ALTER TABLE system_bootstrap
+  ADD COLUMN IF NOT EXISTS home_seeded BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS staff_allowlist (
   email_normalized VARCHAR(254) PRIMARY KEY,
@@ -67,6 +85,52 @@ CREATE TABLE IF NOT EXISTS user_accounts (
   salt TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   last_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS work_titles (
+  id TEXT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  accent VARCHAR(24) NOT NULL DEFAULT 'cyan' CHECK (accent IN ('cyan', 'indigo', 'emerald', 'amber')),
+  created_by_email VARCHAR(254) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS work_items (
+  id TEXT PRIMARY KEY,
+  title_id TEXT NOT NULL REFERENCES work_titles(id) ON DELETE CASCADE,
+  work_name VARCHAR(140) NOT NULL,
+  details TEXT NOT NULL DEFAULT '',
+  status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'in_progress', 'completed')),
+  priority VARCHAR(20) NOT NULL DEFAULT 'medium' CHECK (priority IN ('low', 'medium', 'high')),
+  assigned_to_email VARCHAR(254),
+  due_date VARCHAR(32),
+  created_by_email VARCHAR(254) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE work_items
+  DROP COLUMN IF EXISTS budget;
+
+CREATE TABLE IF NOT EXISTS teams (
+  id TEXT PRIMARY KEY,
+  name VARCHAR(80) NOT NULL,
+  department VARCHAR(80) NOT NULL DEFAULT 'Operations',
+  description TEXT NOT NULL DEFAULT '',
+  team_lead_email VARCHAR(254) NOT NULL REFERENCES staff_allowlist(email_normalized) ON DELETE RESTRICT,
+  status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'on_hold')),
+  accent VARCHAR(24) NOT NULL DEFAULT 'cyan' CHECK (accent IN ('cyan', 'indigo', 'emerald', 'amber')),
+  created_by_email VARCHAR(254) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS team_members (
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  staff_email VARCHAR(254) NOT NULL REFERENCES staff_allowlist(email_normalized) ON DELETE CASCADE,
+  added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (team_id, staff_email)
 );
 `;
 
@@ -239,6 +303,48 @@ async function seedSuperAdmin(client: PoolClient): Promise<void> {
            salt = COALESCE(user_accounts.salt, EXCLUDED.salt)`,
       [emailKey, uid, SUPER_ADMIN_EMAIL, SUPER_ADMIN_NAME, SUPER_ADMIN_PASSWORD_HASH, SUPER_ADMIN_SALT],
     );
+
+    const bootSeedRes = await client.query<{ home_seeded: boolean }>(
+      'SELECT home_seeded FROM system_bootstrap WHERE id = 1',
+    );
+    if (!bootSeedRes.rows[0]?.home_seeded) {
+      const existingTitles = await client.query<{ count: string }>(
+        'SELECT COUNT(*)::text AS count FROM work_titles',
+      );
+      if (Number(existingTitles.rows[0]?.count || 0) === 0) {
+        await client.query(
+          `INSERT INTO work_titles (id, name, description, accent, created_by_email)
+           VALUES
+             ('title_operations', 'Operations & Delivery', 'Daily tasks, site progress, and execution tracking', 'cyan', $1),
+             ('title_milestones', 'Team Milestones', 'Project checkpoints, coordination, and delivery reviews', 'indigo', $1)
+           ON CONFLICT (id) DO NOTHING`,
+          [emailKey],
+        );
+        await client.query(
+          `INSERT INTO work_items (
+             id, title_id, work_name, details, status, priority, assigned_to_email, created_by_email
+           ) VALUES
+             ('work_starter_1', 'title_operations', 'Staff Roster & Role Setup', 'Review allowlist roles for Incharges and Employees.', 'in_progress', 'high', $1, $1),
+             ('work_starter_2', 'title_milestones', 'Q1 Delivery Plan', 'Confirm initial project milestone schedule and team responsibilities.', 'pending', 'medium', $1, $1)
+           ON CONFLICT (id) DO NOTHING`,
+          [emailKey],
+        );
+      }
+      await client.query('UPDATE system_bootstrap SET home_seeded = TRUE WHERE id = 1');
+    } else {
+      await client.query(
+        `UPDATE work_titles
+         SET name = 'Team Milestones',
+             description = 'Project checkpoints, coordination, and delivery reviews'
+         WHERE id = 'title_budgets' AND name = 'Budgets & Milestones'`,
+      );
+      await client.query(
+        `UPDATE work_items
+         SET work_name = 'Q1 Delivery Plan',
+             details = 'Confirm initial project milestone schedule and team responsibilities.'
+         WHERE id = 'work_starter_2' AND work_name = 'Q1 Resource Budget Plan'`,
+      );
+    }
 
     await client.query('COMMIT');
   } catch (err) {
@@ -987,6 +1093,529 @@ export async function dbRemoveStaffMember(actorEmail: string | null, targetEmail
       }
     }
 
+    const leadTeamRes = await client.query<{ name: string }>(
+      'SELECT name FROM teams WHERE team_lead_email = $1 LIMIT 1',
+      [targetKey],
+    );
+    if (leadTeamRes.rows[0]) {
+      throw new HttpError(
+        400,
+        `Reassign the Team Lead for "${leadTeamRes.rows[0].name}" before removing this staff member.`,
+      );
+    }
+
     await client.query('DELETE FROM staff_allowlist WHERE email_normalized = $1', [targetKey]);
+  });
+}
+
+function isValidAccent(accent: unknown): accent is TitleAccent {
+  return accent === 'cyan' || accent === 'indigo' || accent === 'emerald' || accent === 'amber';
+}
+
+function isValidWorkStatus(status: unknown): status is WorkStatus {
+  return status === 'pending' || status === 'in_progress' || status === 'completed';
+}
+
+function isValidWorkPriority(priority: unknown): priority is WorkPriority {
+  return priority === 'low' || priority === 'medium' || priority === 'high';
+}
+
+async function assertSignedInAccount(client: PoolClient, actorEmail: string | null): Promise<{
+  email: string;
+  role: UserRole;
+}> {
+  if (!actorEmail) {
+    throw new HttpError(401, 'Sign in required.');
+  }
+  const normalized = normalizeEmail(actorEmail);
+  const res = await client.query<{ role: UserRole }>(
+    'SELECT role FROM user_accounts WHERE email_normalized = $1',
+    [normalized],
+  );
+  const row = res.rows[0];
+  if (!row) {
+    throw new HttpError(401, 'Active account required.');
+  }
+  return { email: normalized, role: row.role };
+}
+
+export async function readHomeWorkspaceSnapshot(sessionEmail: string | null): Promise<HomeWorkspaceState> {
+  const activePool = await getPool();
+  const client = await activePool.connect();
+  try {
+    await assertSignedInAccount(client, sessionEmail);
+
+    const titlesRes = await client.query<{
+      id: string;
+      name: string;
+      description: string;
+      accent: TitleAccent;
+      created_by_email: string;
+      created_at: Date;
+    }>(
+      `SELECT id, name, description, accent, created_by_email, created_at
+       FROM work_titles
+       ORDER BY created_at ASC`,
+    );
+
+    const itemsRes = await client.query<{
+      id: string;
+      title_id: string;
+      work_name: string;
+      details: string;
+      status: WorkStatus;
+      priority: WorkPriority;
+      assigned_to_email: string | null;
+      due_date: string | null;
+      created_by_email: string;
+      created_at: Date;
+      updated_at: Date;
+    }>(
+      `SELECT id, title_id, work_name, details, status, priority, assigned_to_email,
+              due_date, created_by_email, created_at, updated_at
+       FROM work_items
+       ORDER BY updated_at DESC`,
+    );
+
+    const titles: WorkTitle[] = titlesRes.rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      accent: row.accent,
+      createdByEmail: row.created_by_email,
+      createdAt: toIso(row.created_at),
+    }));
+
+    const items: WorkItem[] = itemsRes.rows.map((row) => ({
+      id: row.id,
+      titleId: row.title_id,
+      workName: row.work_name,
+      details: row.details,
+      status: row.status,
+      priority: row.priority,
+      assignedToEmail: row.assigned_to_email,
+      dueDate: row.due_date,
+      createdByEmail: row.created_by_email,
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at),
+    }));
+
+    return { titles, items };
+  } finally {
+    client.release();
+  }
+}
+
+export async function dbCreateWorkTitle(
+  actorEmail: string | null,
+  input: { name: string; description?: string; accent?: TitleAccent },
+): Promise<void> {
+  const name = input.name.trim();
+  if (name.length < 2 || name.length > 100) {
+    throw new HttpError(400, 'Title name must be between 2 and 100 characters.');
+  }
+  const description = (input.description ?? '').trim().slice(0, 240);
+  const accent: TitleAccent = isValidAccent(input.accent) ? input.accent : 'cyan';
+
+  await withTransaction(async (client) => {
+    const actor = await assertSignedInAccount(client, actorEmail);
+    const id = `title_${crypto.randomUUID().slice(0, 12)}`;
+    await client.query(
+      `INSERT INTO work_titles (id, name, description, accent, created_by_email)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [id, name, description, accent, actor.email],
+    );
+  });
+}
+
+export async function dbUpdateWorkTitle(
+  actorEmail: string | null,
+  titleId: string,
+  patch: { name?: string; description?: string; accent?: TitleAccent },
+): Promise<void> {
+  await withTransaction(async (client) => {
+    await assertSignedInAccount(client, actorEmail);
+    const existingRes = await client.query<{
+      name: string;
+      description: string;
+      accent: TitleAccent;
+    }>('SELECT name, description, accent FROM work_titles WHERE id = $1', [titleId]);
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      throw new HttpError(404, 'Title not found.');
+    }
+
+    const nextName = patch.name !== undefined ? patch.name.trim() : existing.name;
+    if (nextName.length < 2 || nextName.length > 100) {
+      throw new HttpError(400, 'Title name must be between 2 and 100 characters.');
+    }
+    const nextDesc =
+      patch.description !== undefined ? patch.description.trim().slice(0, 240) : existing.description;
+    const nextAccent =
+      patch.accent !== undefined && isValidAccent(patch.accent) ? patch.accent : existing.accent;
+
+    await client.query(
+      `UPDATE work_titles
+       SET name = $2, description = $3, accent = $4
+       WHERE id = $1`,
+      [titleId, nextName, nextDesc, nextAccent],
+    );
+  });
+}
+
+export async function dbDeleteWorkTitle(actorEmail: string | null, titleId: string): Promise<void> {
+  await withTransaction(async (client) => {
+    const actor = await assertSignedInAccount(client, actorEmail);
+    const existingRes = await client.query<{ created_by_email: string }>(
+      'SELECT created_by_email FROM work_titles WHERE id = $1',
+      [titleId],
+    );
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      throw new HttpError(404, 'Title not found.');
+    }
+    if (actor.role === 'employee' && existing.created_by_email !== actor.email) {
+      throw new HttpError(403, 'Only an Admin, Incharge, or the creator can remove this Title.');
+    }
+    await client.query('DELETE FROM work_titles WHERE id = $1', [titleId]);
+  });
+}
+
+export async function dbCreateWorkItem(
+  actorEmail: string | null,
+  input: {
+    titleId: string;
+    workName: string;
+    details?: string;
+    status?: WorkStatus;
+    priority?: WorkPriority;
+    assignedToEmail?: string | null;
+    dueDate?: string | null;
+  },
+): Promise<void> {
+  const workName = input.workName.trim();
+  if (workName.length < 2 || workName.length > 140) {
+    throw new HttpError(400, 'Work name must be between 2 and 140 characters.');
+  }
+  const details = (input.details ?? '').trim().slice(0, 500);
+  const status: WorkStatus = isValidWorkStatus(input.status) ? input.status : 'pending';
+  const priority: WorkPriority = isValidWorkPriority(input.priority) ? input.priority : 'medium';
+  const assignedToEmail = input.assignedToEmail?.trim()
+    ? normalizeEmail(input.assignedToEmail)
+    : null;
+  const dueDate = input.dueDate?.trim() ? input.dueDate.trim().slice(0, 32) : null;
+
+  await withTransaction(async (client) => {
+    const actor = await assertSignedInAccount(client, actorEmail);
+    const titleRes = await client.query('SELECT 1 FROM work_titles WHERE id = $1', [input.titleId]);
+    if ((titleRes.rowCount ?? 0) === 0) {
+      throw new HttpError(404, 'Parent Title not found.');
+    }
+    const id = `work_${crypto.randomUUID().slice(0, 12)}`;
+    await client.query(
+      `INSERT INTO work_items (
+         id, title_id, work_name, details, status, priority, assigned_to_email, due_date, created_by_email
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [id, input.titleId, workName, details, status, priority, assignedToEmail, dueDate, actor.email],
+    );
+  });
+}
+
+export async function dbUpdateWorkItem(
+  actorEmail: string | null,
+  workId: string,
+  patch: {
+    workName?: string;
+    details?: string;
+    status?: WorkStatus;
+    priority?: WorkPriority;
+    assignedToEmail?: string | null;
+    dueDate?: string | null;
+  },
+): Promise<void> {
+  await withTransaction(async (client) => {
+    await assertSignedInAccount(client, actorEmail);
+    const res = await client.query<{
+      work_name: string;
+      details: string;
+      status: WorkStatus;
+      priority: WorkPriority;
+      assigned_to_email: string | null;
+      due_date: string | null;
+    }>(
+      `SELECT work_name, details, status, priority, assigned_to_email, due_date
+       FROM work_items WHERE id = $1`,
+      [workId],
+    );
+    const existing = res.rows[0];
+    if (!existing) {
+      throw new HttpError(404, 'Work item not found.');
+    }
+
+    const nextName = patch.workName !== undefined ? patch.workName.trim() : existing.work_name;
+    if (nextName.length < 2 || nextName.length > 140) {
+      throw new HttpError(400, 'Work name must be between 2 and 140 characters.');
+    }
+    const nextDetails =
+      patch.details !== undefined ? patch.details.trim().slice(0, 500) : existing.details;
+    const nextStatus =
+      patch.status !== undefined && isValidWorkStatus(patch.status) ? patch.status : existing.status;
+    const nextPriority =
+      patch.priority !== undefined && isValidWorkPriority(patch.priority)
+        ? patch.priority
+        : existing.priority;
+    const nextAssignee =
+      patch.assignedToEmail !== undefined
+        ? patch.assignedToEmail?.trim()
+          ? normalizeEmail(patch.assignedToEmail)
+          : null
+        : existing.assigned_to_email;
+    const nextDueDate =
+      patch.dueDate !== undefined
+        ? patch.dueDate?.trim()
+          ? patch.dueDate.trim().slice(0, 32)
+          : null
+        : existing.due_date;
+
+    await client.query(
+      `UPDATE work_items
+       SET work_name = $2, details = $3, status = $4, priority = $5,
+           assigned_to_email = $6, due_date = $7, updated_at = NOW()
+       WHERE id = $1`,
+      [workId, nextName, nextDetails, nextStatus, nextPriority, nextAssignee, nextDueDate],
+    );
+  });
+}
+
+export async function dbDeleteWorkItem(actorEmail: string | null, workId: string): Promise<void> {
+  await withTransaction(async (client) => {
+    const actor = await assertSignedInAccount(client, actorEmail);
+    const existingRes = await client.query<{ created_by_email: string }>(
+      'SELECT created_by_email FROM work_items WHERE id = $1',
+      [workId],
+    );
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      throw new HttpError(404, 'Work item not found.');
+    }
+    if (actor.role === 'employee' && existing.created_by_email !== actor.email) {
+      throw new HttpError(403, 'Only an Admin, Incharge, or the creator can remove this work item.');
+    }
+    await client.query('DELETE FROM work_items WHERE id = $1', [workId]);
+  });
+}
+
+async function assertCallerCanManageTeams(
+  client: PoolClient,
+  actorEmail: string | null,
+): Promise<{ email: string; role: UserRole }> {
+  const actor = await assertSignedInAccount(client, actorEmail);
+  if (actor.role !== 'admin' && actor.role !== 'incharge') {
+    throw new HttpError(403, 'Only an Admin or Incharge can create or modify teams.');
+  }
+  return actor;
+}
+
+async function assertAuthorizedTeamStaff(
+  client: PoolClient,
+  leadEmail: string,
+  memberEmails: string[],
+): Promise<void> {
+  const required = Array.from(new Set([leadEmail, ...memberEmails]));
+  const res = await client.query<{ email_normalized: string }>(
+    'SELECT email_normalized FROM staff_allowlist WHERE email_normalized = ANY($1::varchar[])',
+    [required],
+  );
+  const found = new Set(res.rows.map((row) => row.email_normalized));
+  const missing = required.filter((email) => !found.has(email));
+  if (missing.length > 0) {
+    throw new HttpError(400, `Staff not found in authorized roster: ${missing.join(', ')}`);
+  }
+}
+
+export async function readTeamsSnapshot(sessionEmail: string | null): Promise<WorkTeam[]> {
+  const activePool = await getPool();
+  const client = await activePool.connect();
+  try {
+    await assertSignedInAccount(client, sessionEmail);
+
+    const teamsRes = await client.query<{
+      id: string;
+      name: string;
+      department: string;
+      description: string;
+      team_lead_email: string;
+      status: 'active' | 'on_hold';
+      accent: 'cyan' | 'indigo' | 'emerald' | 'amber';
+      created_by_email: string;
+      created_at: Date;
+      updated_at: Date;
+    }>(
+      `SELECT id, name, department, description, team_lead_email, status, accent,
+              created_by_email, created_at, updated_at
+       FROM teams
+       ORDER BY updated_at DESC, created_at DESC`,
+    );
+
+    const membersRes = await client.query<{
+      team_id: string;
+      staff_email: string;
+    }>(
+      `SELECT team_id, staff_email
+       FROM team_members
+       ORDER BY staff_email ASC`,
+    );
+
+    const membersByTeam = new Map<string, string[]>();
+    for (const row of membersRes.rows) {
+      const list = membersByTeam.get(row.team_id);
+      if (list) {
+        list.push(row.staff_email);
+      } else {
+        membersByTeam.set(row.team_id, [row.staff_email]);
+      }
+    }
+
+    return teamsRes.rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      department: row.department,
+      description: row.description,
+      teamLeadEmail: row.team_lead_email,
+      memberEmails: membersByTeam.get(row.id) ?? [],
+      status: row.status,
+      accent: row.accent,
+      createdByEmail: row.created_by_email,
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at),
+    }));
+  } finally {
+    client.release();
+  }
+}
+
+export async function dbCreateTeam(
+  actorEmail: string | null,
+  input: TeamFormInput,
+): Promise<void> {
+  let validated;
+  try {
+    validated = validateTeamInput(input);
+  } catch (err) {
+    throw new HttpError(400, err instanceof Error ? err.message : 'Invalid team input.');
+  }
+
+  await withTransaction(async (client) => {
+    const actor = await assertCallerCanManageTeams(client, actorEmail);
+    await assertAuthorizedTeamStaff(client, validated.teamLeadEmail, validated.memberEmails);
+
+    const id = `team_${crypto.randomUUID().slice(0, 12)}`;
+    await client.query(
+      `INSERT INTO teams (
+         id, name, department, description, team_lead_email, status, accent, created_by_email
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        id,
+        validated.name,
+        validated.department,
+        validated.description,
+        validated.teamLeadEmail,
+        validated.status,
+        validated.accent,
+        actor.email,
+      ],
+    );
+
+    await client.query(
+      `INSERT INTO team_members (team_id, staff_email)
+       SELECT $1, UNNEST($2::varchar[])`,
+      [id, validated.memberEmails],
+    );
+  });
+}
+
+export async function dbUpdateTeam(
+  actorEmail: string | null,
+  teamId: string,
+  patch: Partial<TeamFormInput>,
+): Promise<void> {
+  await withTransaction(async (client) => {
+    await assertCallerCanManageTeams(client, actorEmail);
+
+    const existingRes = await client.query<{
+      name: string;
+      department: string;
+      description: string;
+      team_lead_email: string;
+      status: 'active' | 'on_hold';
+      accent: 'cyan' | 'indigo' | 'emerald' | 'amber';
+    }>(
+      `SELECT name, department, description, team_lead_email, status, accent
+       FROM teams WHERE id = $1`,
+      [teamId],
+    );
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      throw new HttpError(404, 'Team not found.');
+    }
+
+    const existingMembersRes = await client.query<{ staff_email: string }>(
+      'SELECT staff_email FROM team_members WHERE team_id = $1 ORDER BY staff_email ASC',
+      [teamId],
+    );
+
+    let validated;
+    try {
+      validated = validateTeamInput({
+        name: patch.name !== undefined ? patch.name : existing.name,
+        department: patch.department !== undefined ? patch.department : existing.department,
+        description: patch.description !== undefined ? patch.description : existing.description,
+        teamLeadEmail:
+          patch.teamLeadEmail !== undefined ? patch.teamLeadEmail : existing.team_lead_email,
+        memberEmails:
+          patch.memberEmails !== undefined
+            ? patch.memberEmails
+            : existingMembersRes.rows.map((r) => r.staff_email),
+        status: patch.status !== undefined ? patch.status : existing.status,
+        accent: patch.accent !== undefined ? patch.accent : existing.accent,
+      });
+    } catch (err) {
+      throw new HttpError(400, err instanceof Error ? err.message : 'Invalid team update.');
+    }
+
+    await assertAuthorizedTeamStaff(client, validated.teamLeadEmail, validated.memberEmails);
+
+    await client.query(
+      `UPDATE teams
+       SET name = $2, department = $3, description = $4, team_lead_email = $5,
+           status = $6, accent = $7, updated_at = NOW()
+       WHERE id = $1`,
+      [
+        teamId,
+        validated.name,
+        validated.department,
+        validated.description,
+        validated.teamLeadEmail,
+        validated.status,
+        validated.accent,
+      ],
+    );
+
+    await client.query('DELETE FROM team_members WHERE team_id = $1', [teamId]);
+    await client.query(
+      `INSERT INTO team_members (team_id, staff_email)
+       SELECT $1, UNNEST($2::varchar[])`,
+      [teamId, validated.memberEmails],
+    );
+  });
+}
+
+export async function dbDeleteTeam(actorEmail: string | null, teamId: string): Promise<void> {
+  await withTransaction(async (client) => {
+    await assertCallerCanManageTeams(client, actorEmail);
+    const res = await client.query('DELETE FROM teams WHERE id = $1 RETURNING id', [teamId]);
+    if ((res.rowCount ?? 0) === 0) {
+      throw new HttpError(404, 'Team not found.');
+    }
   });
 }
